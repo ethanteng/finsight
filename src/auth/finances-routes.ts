@@ -14,6 +14,7 @@ import {
 import { isUserActionRequiredPlaidError } from '../services/plaid-error-classification';
 import { buildAccountValueHistory } from '../services/account-value-history';
 import { normalizeTimeZone } from '../domain/time-zone';
+import { liveAccountNameMap } from '../services/live-account-names';
 
 const router = express.Router();
 
@@ -61,15 +62,7 @@ router.get('/overview', requireAuth, async (req: AuthenticatedRequest, res) => {
 
     if (!snapshot) return res.status(204).send();
     if (!user) return res.status(404).json({ error: 'User not found' });
-    // Connected accounts are keyed by plaidAccountId (SnapTrade rows use `snaptrade-{id}`);
-    // manual accounts have no Account row and appear in the snapshot as `manual-{id}`.
-    const accountNames = new Map<string, string>();
-    for (const account of connectedAccounts) {
-      if (account.plaidAccountId) accountNames.set(account.plaidAccountId, account.name);
-    }
-    for (const account of manualAccounts) {
-      accountNames.set(`manual-${account.id}`, account.name);
-    }
+    const accountNames = liveAccountNameMap(connectedAccounts, manualAccounts);
 
     const meta = snapshot.meta && typeof snapshot.meta === 'object' ? snapshot.meta as any : {};
     const currentHome = meta.home

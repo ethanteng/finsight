@@ -3,8 +3,10 @@ import { averageCanonicalTransactionSummary } from './transaction-summary-servic
 export { averageCanonicalTransactionSummary } from './transaction-summary-service';
 import { classifyAccount } from './account-classifier';
 import {
+  buildAssetAllocationBreakdown,
   buildCanonicalInvestmentPortfolio,
   holdingBelongsToInvestmentAccount,
+  type AssetAllocationBreakdownEntry,
   resolveInvestmentAccountValue,
 } from './canonical-financial-snapshot';
 
@@ -201,6 +203,8 @@ export interface FinancesAccountDetails {
   holdings: any[];
   investmentTransactions: any[];
   portfolio: ReturnType<typeof buildCanonicalInvestmentPortfolio>;
+  /** What each of `portfolio`'s allocation buckets is made of. */
+  allocationBreakdown: AssetAllocationBreakdownEntry[];
 }
 
 function iso(value: string | Date | null | undefined): string | null {
@@ -847,5 +851,35 @@ export function buildFinancesAccountDetails(
     holdings,
     investmentTransactions,
     portfolio: buildCanonicalInvestmentPortfolio(holdings, securities, [account], reportingCurrency),
+    allocationBreakdown: buildAssetAllocationBreakdown(holdings, securities, [account], reportingCurrency, {
+      accountLabel: candidate => accountLabel(candidate as FinancesAccount),
+    }),
   };
+}
+
+/**
+ * What each bucket of the snapshot's asset allocation is made of: the holdings,
+ * the account balances no holding explains, and the balances the user entered.
+ * Rebuilt from the same holdings, securities and accounts the stored allocation
+ * was, through the same pass, so a bucket's members add up to its figure.
+ *
+ * `accountNames` are the live names keyed by `accountId`, so an account renamed
+ * since the snapshot was built is called what the user now calls it.
+ */
+export function buildSnapshotAllocationBreakdown(
+  snapshot: Pick<FinancesSnapshotLike, 'accounts' | 'holdings' | 'securities' | 'reportingCurrency'>,
+  accountNames?: ReadonlyMap<string, string>
+): AssetAllocationBreakdownEntry[] {
+  return buildAssetAllocationBreakdown(
+    Array.isArray(snapshot.holdings) ? snapshot.holdings : [],
+    Array.isArray(snapshot.securities) ? snapshot.securities : [],
+    Array.isArray(snapshot.accounts) ? snapshot.accounts : [],
+    typeof snapshot.reportingCurrency === 'string' ? snapshot.reportingCurrency : 'USD',
+    {
+      accountLabel: candidate => {
+        const account = candidate as FinancesAccount;
+        return accountLabel(account, accountNames?.get(accountId(account)));
+      },
+    }
+  );
 }

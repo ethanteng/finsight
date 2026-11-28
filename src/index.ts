@@ -2621,7 +2621,19 @@ app.get('/api/summaries', requireAuth, async (req: Request, res: Response) => {
     if (!snapshot) {
       return res.status(204).json({ computedAt: null });
     }
-    res.json(snapshot);
+    if (view !== 'full') return res.json(snapshot);
+    // The full view is what the accounts page reads, and it drills into the
+    // allocation, so it carries what each bucket is made of. Derived here rather
+    // than stored: it repeats the holdings, which the snapshot already holds.
+    const [{ buildSnapshotAllocationBreakdown }, { loadLiveAccountNames }] = await Promise.all([
+      import('./services/finances-overview-service'),
+      import('./services/live-account-names'),
+    ]);
+    const accountNames = await loadLiveAccountNames(req.user!.id);
+    res.json({
+      ...snapshot,
+      assetAllocationBreakdown: buildSnapshotAllocationBreakdown(snapshot as any, accountNames),
+    });
   } catch (error) {
     console.error('❌ Failed to fetch cached financial summary:', error);
     if (error instanceof Error) {

@@ -16,6 +16,8 @@ const DAY_MS = 24 * HOUR_MS;
 interface SnapshotAccount extends AccountLike {
   id?: string;
   account_id?: string;
+  name?: string | null;
+  institution?: string | null;
   source?: string;
   sourceConnectionId?: string;
   snapshotTimestamp?: string | Date;
@@ -43,6 +45,7 @@ interface SnapshotHolding {
   account_id?: string;
   security_id?: string;
   institution_value?: number | null;
+  quantity?: number | null;
   institution_price_as_of?: string | Date | null;
   snapshotTimestamp?: string | Date | null;
   iso_currency_code?: string | null;
@@ -285,6 +288,15 @@ function validObservationDate(value: unknown): string | Date | null {
 }
 
 /**
+ * What one allocation bucket's value was made of, as the builder counted it.
+ * Only the breakdown asks for these, so the snapshot itself never carries them.
+ */
+type AllocationMemberDraft =
+  | { kind: 'holding'; holding: SnapshotHolding; security: SnapshotSecurity | undefined; value: number }
+  | { kind: 'not-itemized'; account: SnapshotAccount; reportedBalance: number; holdingsValue: number; value: number }
+  | { kind: 'manual-account'; account: SnapshotAccount; value: number };
+
+/**
  * Build the investment total once, excluding values that are unknown or
  * unconverted, and reconciling each provider-held account against the balance
  * its institution reports.
@@ -294,6 +306,22 @@ export function buildCanonicalInvestmentPortfolio(
   securities: readonly SnapshotSecurity[] = [],
   accounts: readonly SnapshotAccount[] = [],
   reportingCurrency = 'USD'
+): CanonicalInvestmentPortfolio {
+  return attributeInvestmentPortfolio(holdings, securities, accounts, reportingCurrency);
+}
+
+/**
+ * The one pass that decides what counts toward investments and under which
+ * asset class. `recordMember`, when given, hears about every amount as it is
+ * added to a bucket, so a breakdown is the same arithmetic as the totals rather
+ * than a second reading of the data that could disagree with them.
+ */
+function attributeInvestmentPortfolio(
+  holdings: readonly SnapshotHolding[],
+  securities: readonly SnapshotSecurity[],
+  accounts: readonly SnapshotAccount[],
+  reportingCurrency: string,
+  recordMember?: (assetType: string, member: AllocationMemberDraft) => void
 ): CanonicalInvestmentPortfolio {
   const currency = normalizedCurrency(reportingCurrency);
   const securityTypes = new Map(
@@ -354,6 +382,7 @@ export function buildCanonicalInvestmentPortfolio(
           declaredAssetType
         );
     allocation.set(assetType, (allocation.get(assetType) || 0) + value);
+    recordMember?.(assetType, { kind: 'holding', holding, security, value });
   });
 
   // An account may legitimately appear once per source pass; reconcile each one
@@ -377,6 +406,7 @@ export function buildCanonicalInvestmentPortfolio(
       const assetValue = Math.max(0, value);
       totalValue += assetValue;
       allocation.set('Manual Investments', (allocation.get('Manual Investments') || 0) + assetValue);
+      recordMember?.('Manual Investments', { kind: 'manual-account', account, value: assetValue });
       return;
     }
 
@@ -402,6 +432,13 @@ export function buildCanonicalInvestmentPortfolio(
       UNCLASSIFIED_ASSET_TYPE,
       (allocation.get(UNCLASSIFIED_ASSET_TYPE) || 0) + unexplained
     );
+    recordMember?.(UNCLASSIFIED_ASSET_TYPE, {
+      kind: 'not-itemized',
+      account,
+      reportedBalance: resolved,
+      holdingsValue,
+      value: unexplained,
+    });
 
     // A positive residual means the balance won the resolution above, so the
     // resolved figure is exactly the balance the institution reported.
@@ -430,6 +467,115 @@ export function buildCanonicalInvestmentPortfolio(
     unclassifiedValue,
     holdingsCoverageGaps,
   };
+}
+
+/** One thing an asset-allocation bucket is made of. */
+export interface AssetAllocationMember {
+  /**
+   * `holding`: a position the provider itemized. `not-itemized`: the part of an
+   * account's reported balance that no position explains. `manual-account`: a
+   * balance the user entered.
+   */
+  kind: 'holding' | 'not-itemized' | 'manual-account';
+  /** The security's name for a holding; the account's for the other two kinds. */
+  name: string | null;
+  ticker: string | null;
+  /** The account a holding sits in. Null for the account-level kinds, whose name is the account. */
+  accountName: string | null;
+  quantity: number | null;
+  /** What this member adds to its bucket, in the reporting currency. */
+  value: number;
+  /** Not itemized only: the balance the institution reports for the account. */
+  reportedBalance?: number;
+  /** Not itemized only: what the account's itemized positions add up to. */
+  holdingsValue?: number;
+}
+
+export interface AssetAllocationBreakdownEntry {
+  type: string;
+  value: number;
+  members: AssetAllocationMember[];
+}
+
+function nonBlank(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/**
+ * Every asset-allocation bucket with the holdings and account balances that make
+ * it up. Built by the same pass as the portfolio's totals, so each bucket's
+ * members add up to exactly the figure the allocation shows for it.
+ *
+ * Served beside a snapshot, never stored in it: it repeats what the holdings
+ * already say, and only a page that drills into the allocation reads it.
+ */
+export function buildAssetAllocationBreakdown(
+  holdings: readonly SnapshotHolding[] = [],
+  securities: readonly SnapshotSecurity[] = [],
+  accounts: readonly SnapshotAccount[] = [],
+  reportingCurrency = 'USD',
+  options: { accountLabel?: (account: SnapshotAccount) => string | null } = {}
+): AssetAllocationBreakdownEntry[] {
+  const labelFor = (account: SnapshotAccount | undefined): string | null => {
+    if (!account) return null;
+    return options.accountLabel ? options.accountLabel(account) : nonBlank(account.name);
+  };
+  const investmentAccounts = accounts.filter(account => classifyAccount(account).isInvestment);
+  const accountByHoldingKey = new Map<string, SnapshotAccount | undefined>();
+  const accountForHolding = (holdingAccountId: unknown): SnapshotAccount | undefined => {
+    if (typeof holdingAccountId !== 'string' || !holdingAccountId) return undefined;
+    if (!accountByHoldingKey.has(holdingAccountId)) {
+      accountByHoldingKey.set(
+        holdingAccountId,
+        investmentAccounts.find(account => holdingBelongsToInvestmentAccount(holdingAccountId, account))
+      );
+    }
+    return accountByHoldingKey.get(holdingAccountId);
+  };
+
+  const buckets = new Map<string, AssetAllocationBreakdownEntry>();
+  attributeInvestmentPortfolio(holdings, securities, accounts, reportingCurrency, (type, draft) => {
+    let member: AssetAllocationMember;
+    if (draft.kind === 'holding') {
+      const ticker = nonBlank(draft.security?.ticker_symbol) ?? nonBlank(draft.holding.ticker_symbol);
+      member = {
+        kind: 'holding',
+        name: nonBlank(draft.security?.name) ?? nonBlank(draft.holding.security_name),
+        ticker,
+        accountName: labelFor(accountForHolding(draft.holding.account_id)),
+        quantity: finiteNumber(draft.holding.quantity),
+        value: draft.value,
+      };
+    } else if (draft.kind === 'not-itemized') {
+      member = {
+        kind: 'not-itemized',
+        name: labelFor(draft.account),
+        ticker: null,
+        accountName: null,
+        quantity: null,
+        value: draft.value,
+        reportedBalance: draft.reportedBalance,
+        holdingsValue: draft.holdingsValue,
+      };
+    } else {
+      member = {
+        kind: 'manual-account',
+        name: labelFor(draft.account),
+        ticker: null,
+        accountName: null,
+        quantity: null,
+        value: draft.value,
+      };
+    }
+    const bucket = buckets.get(type) ?? { type, value: 0, members: [] };
+    bucket.value += member.value;
+    bucket.members.push(member);
+    buckets.set(type, bucket);
+  });
+
+  return Array.from(buckets.values())
+    .map(bucket => ({ ...bucket, members: bucket.members.sort((a, b) => b.value - a.value) }))
+    .sort((a, b) => b.value - a.value);
 }
 
 function buildSourceObservations(

@@ -240,6 +240,7 @@ export default function AccountDetailModal({
               portfolio={details.portfolio}
               holdings={details.holdings as never[]}
               transactions={details.investmentTransactions as never[]}
+              allocationBreakdown={details.allocationBreakdown}
             />
           )}
           {!loading && !loadError && details && !isInvestment && (

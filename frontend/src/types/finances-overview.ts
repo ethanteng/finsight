@@ -1,4 +1,5 @@
 import type { ManualAccount } from './manual-account';
+import type { AssetAllocationBreakdownEntry } from '../lib/asset-allocation-breakdown';
 
 export interface FinancesAccount {
   id?: string;
@@ -124,6 +125,8 @@ export interface FinancesAccountDetails {
     currencyMismatchIds: string[];
     unavailableValueIds: string[];
   };
+  /** What each of `portfolio`'s allocation buckets is made of. Absent from an older server. */
+  allocationBreakdown?: AssetAllocationBreakdownEntry[];
 }
 
 /**
