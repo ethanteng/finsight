@@ -228,7 +228,8 @@ export default function InvestmentPortfolio({ portfolio, holdings, transactions,
     if (member.kind === 'not-itemized') {
       if (typeof member.reportedBalance === 'number' && typeof member.holdingsValue === 'number') {
         return member.holdingsValue > 0
-          ? `Reports ${formatCurrency(member.reportedBalance)}; its listed positions total ${formatCurrency(member.holdingsValue)}`
+          // The figure beside this line is the remainder, so say that it is.
+          ? `Of its ${formatCurrency(member.reportedBalance)} balance, ${formatCurrency(member.holdingsValue)} is in listed positions and the rest has none listed`
           : `Reports ${formatCurrency(member.reportedBalance)} with no positions listed`;
       }
       return null;

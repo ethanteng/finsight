@@ -84,7 +84,8 @@ describe('InvestmentPortfolio allocation drill-down', () => {
             type: 'Not itemized',
             value: 25_000,
             members: [
-              { kind: 'not-itemized', name: 'Employer 401(k)', ticker: null, accountName: null, quantity: null, value: 25_000, reportedBalance: 25_000, holdingsValue: 0 },
+              { kind: 'not-itemized', name: 'Employer 401(k)', ticker: null, accountName: null, quantity: null, value: 20_000, reportedBalance: 20_000, holdingsValue: 0 },
+              { kind: 'not-itemized', name: 'Brokerage', ticker: null, accountName: null, quantity: null, value: 5_000, reportedBalance: 30_000, holdingsValue: 25_000 },
             ],
           },
         ]}
@@ -108,7 +109,9 @@ describe('InvestmentPortfolio allocation drill-down', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Not itemized/ }));
     expect(screen.getByText('Employer 401(k)')).toBeInTheDocument();
-    expect(screen.getByText('Reports $25,000.00 with no positions listed')).toBeInTheDocument();
+    expect(screen.getByText('Reports $20,000.00 with no positions listed')).toBeInTheDocument();
+    // A partly itemized account: the line explains the remainder shown beside it.
+    expect(screen.getByText('Of its $30,000.00 balance, $25,000.00 is in listed positions and the rest has none listed')).toBeInTheDocument();
 
     fireEvent.click(etf);
     expect(etf).toHaveAttribute('aria-expanded', 'false');
