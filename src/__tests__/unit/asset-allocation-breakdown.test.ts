@@ -98,7 +98,8 @@ describe('asset allocation breakdown', () => {
     expect(byType.get('Unrecognized holdings')).toEqual([
       expect.objectContaining({ kind: 'holding', name: null, ticker: 'XYZ', value: 5_000 }),
     ]);
-    // The 401(k) itemized nothing; the brokerage itemized less than it reports.
+    // The 401(k) itemized nothing. The brokerage's positions add up to the
+    // balance it reports, so it contributes no remainder.
     expect(byType.get('Not itemized')).toEqual([
       expect.objectContaining({ kind: 'not-itemized', name: 'Employer 401(k)', value: 12_000, reportedBalance: 12_000, holdingsValue: 0 }),
     ]);
@@ -128,6 +129,45 @@ describe('asset allocation breakdown', () => {
     const etf = breakdown.find(entry => entry.type === 'ETF')!.members;
 
     expect(etf.map(member => member.accountName)).toEqual(['Individual (Fidelity)', 'Retirement (Vanguard)']);
+  });
+
+  it('labels a holding with the account whose id matches exactly when a SnapTrade id shares the suffix', () => {
+    const breakdown = buildAssetAllocationBreakdown(
+      [
+        { id: 'plaid-h', account_id: 'abc', security_id: 'sec-a', institution_value: 100_000, quantity: 1, iso_currency_code: 'USD' },
+        { id: 'snap-h', account_id: 'snaptrade-abc', security_id: 'sec-b', institution_value: 50_000, quantity: 2, iso_currency_code: 'USD' },
+      ],
+      [
+        { security_id: 'sec-a', type: 'equity', name: 'Plaid Co', ticker_symbol: 'PLC' },
+        { security_id: 'sec-b', type: 'etf', name: 'Snap Co', ticker_symbol: 'SNP' },
+      ],
+      [
+        // Listed first, so a first prefix match would steal the Plaid holding.
+        { account_id: 'snaptrade-abc', name: 'Brokerage', source: 'snaptrade', type: 'investment', subtype: 'brokerage', balance: { current: 50_000, iso_currency_code: 'USD' } },
+        { account_id: 'abc', name: 'Workplace 401(k)', source: 'plaid', type: 'investment', subtype: '401k', balance: { current: 200_000, iso_currency_code: 'USD' } },
+      ],
+      'USD'
+    );
+
+    const names = new Map(
+      breakdown.flatMap(entry => entry.members)
+        .filter(member => member.kind === 'holding')
+        .map(member => [member.ticker, member.accountName])
+    );
+    expect(names.get('PLC')).toBe('Workplace 401(k)');
+    expect(names.get('SNP')).toBe('Brokerage');
+  });
+
+  it('still names a SnapTrade holding when only the account id carries the prefix', () => {
+    const breakdown = buildAssetAllocationBreakdown(
+      [{ id: 'h', account_id: 'abc', security_id: 'sec', institution_value: 40_000, iso_currency_code: 'USD' }],
+      [{ security_id: 'sec', type: 'equity', ticker_symbol: 'ABC' }],
+      [{ account_id: 'snaptrade-abc', name: 'Brokerage', source: 'snaptrade', type: 'investment', subtype: 'brokerage', balance: { current: 55_000, iso_currency_code: 'USD' } }],
+      'USD'
+    );
+
+    expect(breakdown.flatMap(entry => entry.members).find(member => member.kind === 'holding')?.accountName)
+      .toBe('Brokerage');
   });
 
   it('gives an account detail view the breakdown of that account alone', () => {

@@ -522,12 +522,20 @@ export function buildAssetAllocationBreakdown(
   };
   const investmentAccounts = accounts.filter(account => classifyAccount(account).isInvestment);
   const accountByHoldingKey = new Map<string, SnapshotAccount | undefined>();
+  const accountKeyOf = (account: SnapshotAccount): string | undefined => {
+    const key = account.account_id || account.id;
+    return typeof key === 'string' && key ? key : undefined;
+  };
   const accountForHolding = (holdingAccountId: unknown): SnapshotAccount | undefined => {
     if (typeof holdingAccountId !== 'string' || !holdingAccountId) return undefined;
     if (!accountByHoldingKey.has(holdingAccountId)) {
+      // Exact id first. The prefix fallback also matches a bare Plaid id to a
+      // SnapTrade account that happens to share that suffix, and the first such
+      // account in the list would otherwise lend the holding its name.
+      const exact = investmentAccounts.find(account => accountKeyOf(account) === holdingAccountId);
       accountByHoldingKey.set(
         holdingAccountId,
-        investmentAccounts.find(account => holdingBelongsToInvestmentAccount(holdingAccountId, account))
+        exact ?? investmentAccounts.find(account => holdingBelongsToInvestmentAccount(holdingAccountId, account))
       );
     }
     return accountByHoldingKey.get(holdingAccountId);
