@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import InvestmentPortfolio from '../InvestmentPortfolio';
 import AccountValueChart from './AccountValueChart';
@@ -47,6 +47,7 @@ export default function AccountDetailModal({
   const [details, setDetails] = useState<FinancesAccountDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const detailsRequest = useRef(0);
   const [isEditingName, setIsEditingName] = useState(false);
   const [displayName, setDisplayName] = useState(account.name || 'Unknown Account');
   const [editName, setEditName] = useState(account.name || '');
@@ -65,29 +66,32 @@ export default function AccountDetailModal({
     ? account.brokerageAuthorizationId
     : null;
 
-  useEffect(() => {
-    let cancelled = false;
-    const loadDetails = async () => {
+  const loadDetails = useCallback(async (quiet: boolean) => {
+    const requestId = ++detailsRequest.current;
+    if (!quiet) {
       setLoading(true);
       setLoadError(null);
-      try {
-        const token = localStorage.getItem('auth_token');
-        const response = await fetch(
-          `${API_URL}/api/finances/accounts/${encodeURIComponent(accountId)}/details`,
-          { headers: { Authorization: `Bearer ${token}` } }
-        );
-        if (!response.ok) throw new Error('Account details are unavailable');
-        const data = await response.json() as FinancesAccountDetails;
-        if (!cancelled) setDetails(data);
-      } catch (error) {
-        if (!cancelled) setLoadError(error instanceof Error ? error.message : 'Failed to load account details');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    void loadDetails();
-    return () => { cancelled = true; };
-  }, [API_URL, accountId, revisionId]);
+    }
+    try {
+      const token = localStorage.getItem('auth_token');
+      const response = await fetch(
+        `${API_URL}/api/finances/accounts/${encodeURIComponent(accountId)}/details`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (!response.ok) throw new Error('Account details are unavailable');
+      const data = await response.json() as FinancesAccountDetails;
+      if (detailsRequest.current === requestId) setDetails(data);
+    } catch (error) {
+      if (detailsRequest.current !== requestId || quiet) return;
+      setLoadError(error instanceof Error ? error.message : 'Failed to load account details');
+    } finally {
+      if (detailsRequest.current === requestId) setLoading(false);
+    }
+  }, [API_URL, accountId]);
+
+  useEffect(() => {
+    void loadDetails(false);
+  }, [loadDetails, revisionId]);
 
   const formatCurrency = (amount: number) => new Intl.NumberFormat('en-US', {
     style: 'currency',
@@ -120,6 +124,9 @@ export default function AccountDetailModal({
       setDisplayName(editName.trim());
       setIsEditingName(false);
       await onAccountRenamed?.();
+      // The title updates locally, but the allocation lists the name the server
+      // read. Reload it quietly so a rename shows there without blanking the view.
+      await loadDetails(true);
     } catch (error) {
       void showError(error instanceof Error ? error.message : 'Failed to rename account');
     } finally {

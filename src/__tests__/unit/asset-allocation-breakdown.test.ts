@@ -193,4 +193,24 @@ describe('asset allocation breakdown', () => {
       member => member.kind !== 'holding' || member.accountName === 'Rollover IRA (Vanguard)'
     )).toBe(true);
   });
+
+  it('names an account detail with the live name rather than the one stored on the snapshot', () => {
+    const details = buildFinancesAccountDetails(
+      {
+        computedAt: '2026-11-28T12:00:00.000Z',
+        financialOverview: {},
+        investmentPortfolio: {},
+        reportingCurrency: 'USD',
+        accounts,
+        holdings,
+        securities,
+      },
+      'ira',
+      new Map([['ira', 'Retirement']])
+    )!;
+
+    expect(details.allocationBreakdown.flatMap(entry => entry.members).every(
+      member => member.kind !== 'holding' || member.accountName === 'Retirement (Vanguard)'
+    )).toBe(true);
+  });
 });

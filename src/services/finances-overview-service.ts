@@ -825,7 +825,8 @@ export function findFinancesAccount(
 
 export function buildFinancesAccountDetails(
   snapshot: FinancesSnapshotLike,
-  requestedAccountId: string
+  requestedAccountId: string,
+  accountNames?: ReadonlyMap<string, string>
 ): FinancesAccountDetails | null {
   const account = findFinancesAccount(snapshot, requestedAccountId);
   if (!account) return null;
@@ -852,7 +853,10 @@ export function buildFinancesAccountDetails(
     investmentTransactions,
     portfolio: buildCanonicalInvestmentPortfolio(holdings, securities, [account], reportingCurrency),
     allocationBreakdown: buildAssetAllocationBreakdown(holdings, securities, [account], reportingCurrency, {
-      accountLabel: candidate => accountLabel(candidate as FinancesAccount),
+      accountLabel: candidate => {
+        const labeled = candidate as FinancesAccount;
+        return accountLabel(labeled, accountNames?.get(accountId(labeled)));
+      },
     }),
   };
 }
