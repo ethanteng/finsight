@@ -14,6 +14,7 @@ import {
 import { isUserActionRequiredPlaidError } from '../services/plaid-error-classification';
 import { buildAccountValueHistory } from '../services/account-value-history';
 import { normalizeTimeZone } from '../domain/time-zone';
+import { liveAccountNameMap, loadLiveAccountNames } from '../services/live-account-names';
 
 const router = express.Router();
 
@@ -61,15 +62,7 @@ router.get('/overview', requireAuth, async (req: AuthenticatedRequest, res) => {
 
     if (!snapshot) return res.status(204).send();
     if (!user) return res.status(404).json({ error: 'User not found' });
-    // Connected accounts are keyed by plaidAccountId (SnapTrade rows use `snaptrade-{id}`);
-    // manual accounts have no Account row and appear in the snapshot as `manual-{id}`.
-    const accountNames = new Map<string, string>();
-    for (const account of connectedAccounts) {
-      if (account.plaidAccountId) accountNames.set(account.plaidAccountId, account.name);
-    }
-    for (const account of manualAccounts) {
-      accountNames.set(`manual-${account.id}`, account.name);
-    }
+    const accountNames = liveAccountNameMap(connectedAccounts, manualAccounts);
 
     const meta = snapshot.meta && typeof snapshot.meta === 'object' ? snapshot.meta as any : {};
     const currentHome = meta.home
@@ -138,9 +131,15 @@ router.get('/accounts/:id/details', requireAuth, async (req: AuthenticatedReques
   try {
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
     if (!id) return res.status(400).json({ error: 'Account id is required' });
-    const snapshot = await getLatestFinancialSnapshot(req.user!.id, 'full');
+    const userId = req.user!.id;
+    // Same live names the overview and the accounts-page breakdown use, so a
+    // rename shows in this account's allocation before the next snapshot rebuild.
+    const [snapshot, accountNames] = await Promise.all([
+      getLatestFinancialSnapshot(userId, 'full'),
+      loadLiveAccountNames(userId),
+    ]);
     if (!snapshot) return res.status(404).json({ error: 'Financial snapshot not found' });
-    const details = buildFinancesAccountDetails(snapshot as any, decodeURIComponent(id));
+    const details = buildFinancesAccountDetails(snapshot as any, decodeURIComponent(id), accountNames);
     if (!details) return res.status(404).json({ error: 'Account not found in current snapshot' });
     return res.json(details);
   } catch (error) {

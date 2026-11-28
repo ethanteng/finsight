@@ -9,6 +9,7 @@ import PublicDirectConnection from '../../components/PublicDirectConnection';
 import TransactionHistory from '../../components/TransactionHistory';
 import UserProfile from '../../components/UserProfile';
 import InvestmentPortfolio from '../../components/InvestmentPortfolio';
+import type { AssetAllocationBreakdownEntry } from '../../lib/asset-allocation-breakdown';
 import SnapTradeButton, { SnapTradeButtonRef, SnapTradeAccount } from '../../components/SnapTradeButton';
 import AccountCard, { AccountCardProps } from '../../components/AccountCard';
 import { snapTradeAccountHealth } from '../../lib/snaptrade-account-health';
@@ -93,6 +94,8 @@ interface InvestmentTransaction {
 }
 
 interface InvestmentData {
+  /** What each allocation bucket is made of; only the snapshot's full view carries it. */
+  assetAllocationBreakdown?: AssetAllocationBreakdownEntry[];
   portfolio: {
     totalValue: number;
     assetAllocation: Array<{
@@ -741,6 +744,9 @@ export default function ProfilePage() {
             amount?: number;
           };
           const formattedData = {
+            assetAllocationBreakdown: Array.isArray(summaryData.assetAllocationBreakdown)
+              ? summaryData.assetAllocationBreakdown
+              : undefined,
             portfolio: {
               ...portfolioData
             },
@@ -1638,6 +1644,7 @@ export default function ProfilePage() {
                 }}
                 holdings={investmentData.holdings || []}
                 transactions={investmentData.investment_transactions || []}
+                allocationBreakdown={investmentData.assetAllocationBreakdown}
               />
             </div>
           )}

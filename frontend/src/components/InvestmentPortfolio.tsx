@@ -2,8 +2,14 @@
 
 import React, { useState, useMemo } from 'react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { ChevronDown } from 'lucide-react';
 import { normalizeAssetType } from '../lib/asset-class';
 import { normalizeLabel } from '../lib/label-normalization';
+import {
+  breakdownByAllocationRow,
+  type AssetAllocationBreakdownEntry,
+  type AssetAllocationMember,
+} from '../lib/asset-allocation-breakdown';
 
 interface Security {
   id: string;
@@ -103,10 +109,16 @@ interface InvestmentPortfolioProps {
   };
   holdings: Holding[];
   transactions: InvestmentTransaction[];
+  /**
+   * What each allocation bucket is made of. A row whose members add up to its
+   * figure can be opened to list them; without one the row stays a summary.
+   */
+  allocationBreakdown?: AssetAllocationBreakdownEntry[] | null;
 }
 
-export default function InvestmentPortfolio({ portfolio, holdings, transactions }: InvestmentPortfolioProps) {
+export default function InvestmentPortfolio({ portfolio, holdings, transactions, allocationBreakdown }: InvestmentPortfolioProps) {
   const [activeTab, setActiveTab] = useState<'overview' | 'holdings' | 'transactions'>('overview');
+  const [expandedTypes, setExpandedTypes] = useState<ReadonlySet<string>>(() => new Set());
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('en-US', {
@@ -150,7 +162,7 @@ export default function InvestmentPortfolio({ portfolio, holdings, transactions 
   };
 
   const getAssetAllocationArray = () => {
-    if (!portfolio.assetAllocation) return [];
+    if (!portfolio?.assetAllocation) return [];
 
     // Defensive merge: if a producer still sends the same asset class under
     // different spellings ("etf" and "ETF"), show one row instead of two.
@@ -167,6 +179,67 @@ export default function InvestmentPortfolio({ portfolio, holdings, transactions 
     });
 
     return Array.from(merged.values()).sort((a, b) => b.value - a.value);
+  };
+
+  const allocationRows = getAssetAllocationArray();
+  const membersByType = breakdownByAllocationRow(allocationRows, allocationBreakdown);
+
+  // An account name on every holding says nothing when they all sit in one
+  // account -- always so in a single account's own view.
+  const holdingAccountNames = new Set<string>();
+  membersByType.forEach(members => members.forEach(member => {
+    if (member.kind === 'holding' && member.accountName) holdingAccountNames.add(member.accountName);
+  }));
+  const showHoldingAccounts = holdingAccountNames.size > 1;
+
+  const toggleExpanded = (type: string) => {
+    setExpandedTypes(previous => {
+      const next = new Set(previous);
+      if (next.has(type)) next.delete(type);
+      else next.add(type);
+      return next;
+    });
+  };
+
+  const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+  /** What the members of a bucket are, counted: positions for most, accounts for the balance-only buckets. */
+  const memberCountLabel = (members: AssetAllocationMember[]): string => {
+    const holdingCount = members.filter(member => member.kind === 'holding').length;
+    const accountCount = members.length - holdingCount;
+    return [
+      holdingCount > 0 ? plural(holdingCount, 'holding', 'holdings') : null,
+      accountCount > 0 ? plural(accountCount, 'account', 'accounts') : null,
+    ].filter(Boolean).join(', ');
+  };
+
+  const memberHeading = (members: AssetAllocationMember[]): string => {
+    const label = memberCountLabel(members);
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  };
+
+  const memberName = (member: AssetAllocationMember): string => {
+    if (member.kind === 'holding') return member.name || member.ticker || 'Unnamed security';
+    return member.name || 'Unnamed account';
+  };
+
+  const memberDetail = (member: AssetAllocationMember): string | null => {
+    if (member.kind === 'manual-account') return 'Balance you entered';
+    if (member.kind === 'not-itemized') {
+      if (typeof member.reportedBalance === 'number' && typeof member.holdingsValue === 'number') {
+        return member.holdingsValue > 0
+          // The figure beside this line is the remainder, so say that it is.
+          ? `Of its ${formatCurrency(member.reportedBalance)} balance, ${formatCurrency(member.holdingsValue)} is in listed positions and the rest has none listed`
+          : `Reports ${formatCurrency(member.reportedBalance)} with no positions listed`;
+      }
+      return null;
+    }
+    const parts = [
+      member.ticker && member.ticker !== member.name ? member.ticker : null,
+      typeof member.quantity === 'number' ? `Qty: ${member.quantity.toLocaleString(undefined, { maximumFractionDigits: 4 })}` : null,
+      showHoldingAccounts ? member.accountName : null,
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(' · ') : null;
   };
 
   // Bar chart data for holdings
@@ -295,31 +368,88 @@ export default function InvestmentPortfolio({ portfolio, holdings, transactions 
           <div>
             <h3 className="text-lg font-medium text-white mb-4">Asset Allocation</h3>
             <div className="space-y-3">
-              {getAssetAllocationArray().map((allocation) => (
-                <div key={allocation.type} className="flex items-center space-x-3 rounded-xl border border-[#102319]/10 bg-[#f8f7ef] px-4 py-3">
-                  <div className="text-2xl">{getAssetTypeIcon(allocation.type)}</div>
-                  <div className="flex-1">
-                    <div className="flex justify-between text-sm">
-                      <span className="text-white">{allocation.type}</span>
-                      <span className="text-gray-400">{formatCurrency(allocation.value)}</span>
+              {allocationRows.map((allocation) => {
+                const members = membersByType.get(allocation.type);
+                const expanded = Boolean(members) && expandedTypes.has(allocation.type);
+                const panelId = `allocation-members-${allocation.type.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`;
+                const summary = (
+                  <>
+                    <div className="text-2xl">{getAssetTypeIcon(allocation.type)}</div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex justify-between gap-3 text-sm">
+                        <span className="text-white">{allocation.type}</span>
+                        <span className="text-gray-400">{formatCurrency(allocation.value)}</span>
+                      </div>
+                      {getAssetTypeNote(allocation.type) && (
+                        <div className="mt-0.5 text-xs text-gray-500">
+                          {getAssetTypeNote(allocation.type)}
+                        </div>
+                      )}
+                      <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#dfe4da]">
+                        <div
+                          className="h-2 rounded-full bg-[#397052] transition-all duration-300"
+                          style={{ width: `${allocation.percentage}%` }}
+                        />
+                      </div>
+                      <div className="text-xs text-gray-500 mt-1">
+                        {allocation.percentage.toFixed(1)}%
+                        {members && ` · ${memberCountLabel(members)}`}
+                      </div>
                     </div>
-                    {getAssetTypeNote(allocation.type) && (
-                      <div className="mt-0.5 text-xs text-gray-500">
-                        {getAssetTypeNote(allocation.type)}
+                  </>
+                );
+                return (
+                  <div key={allocation.type} className="rounded-xl border border-[#102319]/10 bg-[#f8f7ef]">
+                    {members ? (
+                      <button
+                        type="button"
+                        onClick={() => toggleExpanded(allocation.type)}
+                        aria-expanded={expanded}
+                        aria-controls={panelId}
+                        className="flex w-full items-center space-x-3 rounded-xl px-4 py-3 text-left transition-colors hover:bg-[#f1f0e5] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#397052]"
+                      >
+                        {summary}
+                        <ChevronDown
+                          aria-hidden="true"
+                          className={`h-5 w-5 shrink-0 text-gray-500 transition-transform ${expanded ? 'rotate-180' : ''}`}
+                        />
+                      </button>
+                    ) : (
+                      <div className="flex items-center space-x-3 px-4 py-3">
+                        {summary}
+                        {/* Keeps this row's bar the width of the rows that have a chevron. */}
+                        {membersByType.size > 0 && <span aria-hidden="true" className="h-5 w-5 shrink-0" />}
                       </div>
                     )}
-                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#dfe4da]">
-                      <div
-                        className="h-2 rounded-full bg-[#397052] transition-all duration-300"
-                        style={{ width: `${allocation.percentage}%` }}
-                      />
-                    </div>
-                    <div className="text-xs text-gray-500 mt-1">
-                      {allocation.percentage.toFixed(1)}%
-                    </div>
+                    {members && expanded && (
+                      <div id={panelId} className="border-t border-[#102319]/10 px-4 pb-3 pt-2">
+                        <div className="flex justify-between py-1 text-xs text-gray-500">
+                          <span>{memberHeading(members)}</span>
+                          <span>Share of {allocation.type}</span>
+                        </div>
+                        <ul className="max-h-96 divide-y divide-[#102319]/10 overflow-y-auto">
+                          {members.map((member, index) => (
+                            <li key={`${member.kind}-${member.ticker || ''}-${member.name || ''}-${member.accountName || ''}-${index}`} className="flex items-start justify-between gap-3 py-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-sm text-white">{memberName(member)}</div>
+                                {memberDetail(member) && (
+                                  <div className="text-xs text-gray-500">{memberDetail(member)}</div>
+                                )}
+                              </div>
+                              <div className="shrink-0 text-right">
+                                <div className="text-sm text-white">{formatCurrency(member.value)}</div>
+                                <div className="text-xs text-gray-500">
+                                  {allocation.value !== 0 ? `${((member.value / allocation.value) * 100).toFixed(1)}%` : '—'}
+                                </div>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
