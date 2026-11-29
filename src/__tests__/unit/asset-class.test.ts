@@ -13,6 +13,7 @@ describe('isUsTreasuryCusip', () => {
     ['912828YK0', 'note, 912828'],
     ['912797AA5', 'bill, 912797'],
     ['912810TM0', 'bond, 912810'],
+    ['912821LQ6', 'note-corpus STRIP, 912821'],
     [' 91282cab7 ', 'case and whitespace'],
   ])('recognizes %s (%s)', cusip => {
     expect(isUsTreasuryCusip(cusip)).toBe(true);

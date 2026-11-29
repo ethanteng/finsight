@@ -115,14 +115,19 @@ export function normalizeAssetType(rawType: unknown): string {
 
 /**
  * CUSIP issuer numbers (the first six characters) the US Treasury issues under:
- * bills (912795-912797), bonds (912810), notes (912827, 912828, 91282C) and
- * STRIPS (912803, 912820, 912833, 912834). An issuer number belongs to one
- * issuer, so a match is the security's identity, not a reading of its name.
- * Exact six-character issuers rather than a `912` prefix: 912909 is U.S. Steel.
+ * bills (912795-912797), bonds (912810), notes (912827, 912828, 91282C),
+ * STRIPS corpus (912803, 912820, 912821) and STRIPS interest (912833, 912834).
+ * 912821 is the note-corpus root assigned in 2018 when 912820 started to run
+ * out; corpus STRIPS issued since then use it. Callable corpus (912800) and
+ * book-entry coupons (912815) are the other roots on TreasuryDirect's table.
+ * An issuer number belongs to one issuer, so a match is the security's
+ * identity, not a reading of its name. Exact six-character issuers rather
+ * than a `912` prefix: 912909 is U.S. Steel.
  */
 const US_TREASURY_CUSIP_ISSUERS = new Set([
   '912795', '912796', '912797',
-  '912803', '912810', '912820',
+  '912800', '912803', '912810',
+  '912815', '912820', '912821',
   '912827', '912828', '91282C',
   '912833', '912834',
 ]);
