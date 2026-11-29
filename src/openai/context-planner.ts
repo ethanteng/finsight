@@ -11,7 +11,7 @@ import OpenAI from 'openai';
 import * as Sentry from '@sentry/node';
 import { UserTier } from '../data/types';
 import { getActiveModel } from './model-config';
-import { openAIGenerationParams } from './openai-generation-params';
+import { createChatCompletion, openAIGenerationParams } from './openai-generation-params';
 import {
   CONTEXT_PACK_IDS,
   allContextPacks,
@@ -514,7 +514,7 @@ export async function planContext(args: PlanContextArgs): Promise<ContextPlan> {
   const startedAt = Date.now();
   const model = getActiveModel('contextPlanner');
   try {
-    const response = await getClient().chat.completions.create({
+    const response = await createChatCompletion(getClient(), {
       model,
       ...openAIGenerationParams('contextPlanner', model),
       response_format: {
@@ -531,7 +531,17 @@ export async function planContext(args: PlanContextArgs): Promise<ContextPlan> {
       ],
     });
     const content = response.choices[0]?.message?.content;
-    if (!content) throw new Error('Context planner returned no content.');
+    if (!content) {
+      // On a reasoning model the completion ceiling covers the reasoning as
+      // well as the plan, so raising Reasoning effort can spend it all before
+      // the plan is written. Say so, rather than reading as a generic failure.
+      const finishReason = response.choices[0]?.finish_reason ?? 'none';
+      throw new Error(
+        finishReason === 'length'
+          ? `Context planner hit its output ceiling before writing a plan (model=${model}). Raise Max completion tokens or lower Reasoning effort for Context planning.`
+          : `Context planner returned no content (model=${model}, finish_reason=${finishReason}).`
+      );
+    }
     return parseContextPlan(JSON.parse(content), Date.now() - startedAt, model);
   } catch (error) {
     console.warn('Ask Linc: Context planning failed; including every context pack:', error);

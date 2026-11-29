@@ -242,9 +242,13 @@ export default function ModelConfigPanel({
           <select
             id={controlId}
             value={value}
+            disabled={omitted}
             onChange={(event) => setSetting(slotId, setting.id, event.target.value)}
-            className="mt-1 w-full bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-xs text-white font-mono"
+            className="mt-1 w-full bg-gray-800 border border-gray-600 rounded px-2 py-1.5 text-xs text-white font-mono disabled:opacity-40"
           >
+            {/* An omittable enum stores `off` from the checkbox below; without
+                an option for it the select would show whichever comes first. */}
+            {omitted && <option value={OMIT_SETTING}>not sent</option>}
             <option value={USE_DEFAULT}>{describeDefault(setting)}</option>
             {(setting.options ?? []).map((option) => (
               <option key={option} value={option}>{option}</option>

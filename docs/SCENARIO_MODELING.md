@@ -178,7 +178,7 @@ Records are persisted inside the conversation's Show the Math evidence manifest 
 | `src/openai/missing-inputs.ts` | The closing note when no holdings are linked, tailored to the calculator that answered |
 | `src/retirement-analytics/engine/withdrawal-simulator.ts` | Withdrawal policy mechanics |
 | `src/openai/context-planner.ts` | Semantic scenario identification in the preflight pass |
-| `src/openai/claude-client.ts` | Scenario audit in the primary model's forced tool call |
+| `src/openai/claude-client.ts` | Scenario audit in the primary model's required tool call |
 | `src/openai/analysis-pipeline.ts` | Pack widening, scenario execution, prompting, validation, and evidence |
 | `src/openai/canonical-facts.ts` | Scenario-scoped facts and provenance |
 | `src/openai/retirement-assumptions.ts` | Baseline retirement disclosure and legacy scenario-disclosure compatibility |
