@@ -260,8 +260,26 @@ describe('Public Treasury bills balance', () => {
       positions: [etf, { symbol: '912797AA5', name: 'T-Bill', instrumentType: 'TREASURY', quantity: 4_000, currentValue: 4_000, lastPrice: 1 }],
     }],
     ['cash already explains the total', { cash: 4_000 }],
+    // Positions 6,000 + bills 4,000 + cash -500 = the 9,500 Public reports.
+    // Treating the debit as spare room would emit the full 4,000 and the
+    // portfolio would keep 10,000, five hundred above the account.
+    ['negative cash leaves no room for the bills above the positions', {
+      totalAccountValue: 9_500,
+      cash: -500,
+    }],
   ])('adds nothing when %s', (_case, overrides) => {
     expect(mapPublicTreasuryBillsHolding(brokerage(overrides), OBSERVED_AT)).toEqual([]);
+  });
+
+  it('keeps the reported total when a cash debit shares the account with the bills', () => {
+    const account = brokerage({ totalAccountValue: 9_500, cash: -500 });
+    const result = buildCanonicalInvestmentPortfolio(
+      [...mapPublicHoldings(account, OBSERVED_AT), ...mapPublicTreasuryBillsHolding(account, OBSERVED_AT)],
+      [],
+      [mapPublicAccount(account, OBSERVED_AT)],
+    );
+
+    expect(result.totalValue).toBe(9_500);
   });
 
   it('counts the bills as fixed income and leaves nothing unitemized', () => {

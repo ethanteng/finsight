@@ -272,6 +272,12 @@ const SAME_FIGURE_TOLERANCE = 0.005;
  * `cash`, the room is gone and nothing is added -- the bills are never counted
  * twice. With no reported total there is nothing for them to be part of, so
  * nothing is added then either.
+ *
+ * Negative cash is not room. A debit makes `total - positions - cash` larger
+ * than the gap above the positions, and the bills are not a holding that can
+ * absorb that debit. They are added only when the full balance also fits above
+ * the positions alone, so itemized holdings cannot exceed the total the
+ * account reports. The portfolio keeps the larger of those two figures.
  */
 export function mapPublicTreasuryBillsHolding(
   portfolio: PublicPortfolio,
@@ -282,12 +288,17 @@ export function mapPublicTreasuryBillsHolding(
     .reduce((sum, entry) => sum + (entry.value ?? 0), 0);
   if (!(billsValue > 0) || portfolio.totalAccountValue === null) return [];
 
-  const listedValue = portfolio.positions.reduce(
+  const positionValue = portfolio.positions.reduce(
     (sum, position) => sum + (position.currentValue ?? 0),
     0,
-  ) + (portfolio.cash ?? 0);
-  const unexplained = portfolio.totalAccountValue - listedValue;
+  );
+  const unexplained = portfolio.totalAccountValue - positionValue - (portfolio.cash ?? 0);
   if (unexplained + SAME_FIGURE_TOLERANCE < billsValue) return [];
+  // Cash is not itself a holding. A negative cash balance widens `unexplained`
+  // without reducing the itemized sum, so the full bills balance has to fit
+  // in the reported total above the positions or it is left unitemized.
+  const roomAbovePositions = portfolio.totalAccountValue - positionValue;
+  if (roomAbovePositions + SAME_FIGURE_TOLERANCE < billsValue) return [];
 
   const accountId = publicAccountId(portfolio.accountId);
   const securityId = 'public-JIKO_ACCOUNT';
