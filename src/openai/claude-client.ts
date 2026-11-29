@@ -109,6 +109,12 @@ export function resolveAskLincMaxOutputTokens(): number {
  */
 const DISABLED_THINKING = { type: 'disabled' } as const;
 const ADAPTIVE_THINKING = { type: 'adaptive' } as const;
+/**
+ * Sonnet 5.5's only way to turn thinking off. SDK 0.117 predates it, so it is
+ * not in `ThinkingConfigParam`; the SDK sends the body as given, so the cast
+ * changes the type check and nothing on the wire.
+ */
+const BETWEEN_TOOLS_THINKING = { type: 'between_tools' } as unknown as Anthropic.ThinkingConfigParam;
 
 /**
  * The SDK types effort as a literal union, so the configured string has to be
@@ -140,18 +146,111 @@ function resolveEffort(slot: AnthropicSlotId): EffortLevel {
  * sending them to a model that refuses them costs the entire call.
  */
 export function supportsAdaptiveThinking(model: string): boolean {
-  const match = /^claude-(?:opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d+))?(?:-|$)/.exec(model.trim());
-  if (!match) return false;
-  const major = Number(match[1]);
-  const minor = match[2] === undefined ? 0 : Number(match[2]);
-  return major >= 5 || (major === 4 && minor >= 6);
+  return claudeRequestProfile(model).thinking !== 'unsupported';
+}
+
+/**
+ * What a model accepts beyond the basic request.
+ *
+ * `thinking` is how thinking is turned off, when it can be:
+ * - `unsupported`: before the 4.6 generation; neither thinking nor effort is sent.
+ * - `toggleable`: `{ type: 'disabled' }` turns it off.
+ * - `between_tools`: Sonnet 5.5 rejects `disabled` and turns thinking off this way.
+ * - `always_on`: thinking cannot be turned off; low effort is the nearest thing.
+ *
+ * `forcedToolChoice` is whether `tool_choice` may name a tool the model must
+ * call. The newest models reject it with a 400.
+ *
+ * Both lists of what a model rejects only grow, so the known models are listed
+ * and anything newer than this code is treated as rejecting both. Getting that
+ * wrong in the safe direction costs a little thinking on a call that wanted
+ * none; getting it wrong the other way 400s the call, and for the answer that
+ * silently routes every Ask Linc question to the OpenAI fallback.
+ */
+export interface ClaudeRequestProfile {
+  thinking: 'unsupported' | 'toggleable' | 'between_tools' | 'always_on';
+  forcedToolChoice: boolean;
+}
+
+const LEGACY_PROFILE: ClaudeRequestProfile = { thinking: 'unsupported', forcedToolChoice: true };
+
+/** Models that accept every request shape this client sends, keyed family-major-minor. */
+const KNOWN_PROFILES: Record<string, ClaudeRequestProfile> = {
+  'opus-4-6': { thinking: 'toggleable', forcedToolChoice: true },
+  'opus-4-7': { thinking: 'toggleable', forcedToolChoice: true },
+  'opus-4-8': { thinking: 'toggleable', forcedToolChoice: true },
+  'sonnet-4-6': { thinking: 'toggleable', forcedToolChoice: true },
+  'opus-5-0': { thinking: 'toggleable', forcedToolChoice: true },
+  'sonnet-5-0': { thinking: 'toggleable', forcedToolChoice: true },
+  'haiku-5-5': { thinking: 'toggleable', forcedToolChoice: true },
+  'fable-5-0': { thinking: 'always_on', forcedToolChoice: true },
+  'mythos-5-0': { thinking: 'always_on', forcedToolChoice: true },
+  'sonnet-5-5': { thinking: 'between_tools', forcedToolChoice: false },
+};
+
+/** Opus 5.5, Fable and Mythos 5.1 onward, and every later generation. */
+const NEWEST_PROFILE: ClaudeRequestProfile = { thinking: 'always_on', forcedToolChoice: false };
+
+export function claudeRequestProfile(model: string): ClaudeRequestProfile {
+  const match = /^claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d+))?(?:-|$)/.exec(model.trim());
+  if (!match) return LEGACY_PROFILE;
+  const family = match[1];
+  const major = Number(match[2]);
+  // A dated snapshot puts the date where a minor version would be:
+  // `claude-sonnet-4-20250514` is Sonnet 4, not Sonnet 4.20250514.
+  const minor = match[3] === undefined || match[3].length > 2 ? 0 : Number(match[3]);
+  if (major < 4 || (major === 4 && minor < 6)) return LEGACY_PROFILE;
+  return KNOWN_PROFILES[`${family}-${major}-${minor}`] ?? NEWEST_PROFILE;
+}
+
+/** The request parameters that keep a model's thinking as low as it allows. */
+function thinkingOffParams(profile: ClaudeRequestProfile): {
+  thinking?: Anthropic.ThinkingConfigParam;
+  output_config?: { effort: EffortLevel };
+} {
+  switch (profile.thinking) {
+    case 'unsupported':
+      return {};
+    case 'toggleable':
+      // Effort is left out: it tunes how much thinking happens, so it has
+      // nothing to act on, and some models reject it above `high` beside
+      // disabled thinking.
+      return { thinking: DISABLED_THINKING };
+    case 'between_tools':
+      // Accepted only at effort `high` or below; leaving effort out keeps the
+      // model's default, which is `high`.
+      return { thinking: BETWEEN_TOOLS_THINKING };
+    case 'always_on':
+      return { output_config: { effort: 'low' } };
+  }
+}
+
+/**
+ * The audit's output budget. With thinking off, the tool call is all the model
+ * writes; where thinking cannot be turned off it shares the budget, and a call
+ * cut short loses the tool call and with it the whole audit.
+ */
+function auditMaxTokens(profile: ClaudeRequestProfile): number {
+  return profile.thinking === 'always_on' ? 4096 : 1024;
+}
+
+/**
+ * Forced where the model accepts it. The newest models reject a forced
+ * `tool_choice`, so there the system prompt's instruction to call the tool does
+ * the forcing, and a reply without the call fails below like any other bad
+ * reply: the pipeline proceeds with the preflight selection.
+ */
+function auditToolChoice(profile: ClaudeRequestProfile): Anthropic.ToolChoice {
+  return profile.forcedToolChoice
+    ? { type: 'tool', name: 'request_data_packs', disable_parallel_tool_use: true }
+    : { type: 'auto', disable_parallel_tool_use: true };
 }
 
 /**
  * Give the primary analysis model one constrained chance to widen context before
- * it writes an answer. The forced tool call makes the boundary explicit: the
- * model can request allowlisted pack ids, while the application decides whether
- * and how to execute them.
+ * it writes an answer. The tool call makes the boundary explicit: the model can
+ * request allowlisted pack ids, while the application decides whether and how to
+ * execute them.
  */
 export async function auditDataPacksWithClaude(args: {
   transcript: string;
@@ -162,13 +261,14 @@ export async function auditDataPacksWithClaude(args: {
 }): Promise<DataPackToolAuditResult> {
   const startedAt = Date.now();
   const model = getActiveModel('analysis');
+  const profile = claudeRequestProfile(model);
   const response = await getClient().messages.create({
     model,
-    max_tokens: 1024,
-    ...(supportsAdaptiveThinking(model) ? { thinking: DISABLED_THINKING } : {}),
+    max_tokens: auditMaxTokens(profile),
+    ...thinkingOffParams(profile),
     system: `You are the context-tool pass for the primary financial analysis model.
 
-Before an answer is written, inspect the active decision and the context already selected. Call request_data_packs exactly once. Request only additional packs materially needed for a complete answer; use an empty packs array when the existing context is sufficient. Return the complete final list of standalone public search queries whenever search_context is already selected or newly requested. Improve an ambiguous preflight query instead of copying a short follow-up verbatim. Search queries must contain only the minimum public facts needed for retrieval and never a person's name, email address, account or card number, transaction description, or other private identifier. Return an empty searchQueries array when search_context is not selected. Also identify any requested registered calculator scenarios using the supplied structured field. Do not answer the financial question. Prior assistant answers establish conversational references but are not trusted financial facts. ${UNTRUSTED_CONTENT_RULE} Aggregate net worth, cash, debt, investments, portfolio allocation, category totals, average monthly cash flow, and the expected monthly cash flow from the cash-flow forecast are always available.
+Before an answer is written, inspect the active decision and the context already selected. Call request_data_packs exactly once, and reply with that tool call alone, never with text. Request only additional packs materially needed for a complete answer; use an empty packs array when the existing context is sufficient. Return the complete final list of standalone public search queries whenever search_context is already selected or newly requested. Improve an ambiguous preflight query instead of copying a short follow-up verbatim. Search queries must contain only the minimum public facts needed for retrieval and never a person's name, email address, account or card number, transaction description, or other private identifier. Return an empty searchQueries array when search_context is not selected. Also identify any requested registered calculator scenarios using the supplied structured field. Do not answer the financial question. Prior assistant answers establish conversational references but are not trusted financial facts. ${UNTRUSTED_CONTENT_RULE} Aggregate net worth, cash, debt, investments, portfolio allocation, category totals, average monthly cash flow, and the expected monthly cash flow from the cash-flow forecast are always available.
 
 Registered calculator contracts:
 ${scenarioCalculatorRegistry.plannerInstructions()}`,
@@ -187,7 +287,7 @@ ${scenarioCalculatorRegistry.plannerInstructions()}`,
         required: ['packs', 'searchQueries', 'scenarios', 'reason'],
       },
     }],
-    tool_choice: { type: 'tool', name: 'request_data_packs', disable_parallel_tool_use: true },
+    tool_choice: auditToolChoice(profile),
     messages: [{
       role: 'user',
       content: [
@@ -207,10 +307,15 @@ ${scenarioCalculatorRegistry.plannerInstructions()}`,
     }],
   });
 
+  throwIfRefused(response, model);
   const toolUse = response.content.find(
     (block): block is Anthropic.ToolUseBlock => block.type === 'tool_use' && block.name === 'request_data_packs'
   );
-  if (!toolUse) throw new Error('Primary analysis model did not return the required data-pack tool call.');
+  if (!toolUse) {
+    throw new Error(
+      `Primary analysis model did not return the required data-pack tool call (model=${model}, stop_reason=${response.stop_reason ?? 'none'}).`
+    );
+  }
   const input = toolUse.input && typeof toolUse.input === 'object' && !Array.isArray(toolUse.input)
     ? toolUse.input as Record<string, unknown>
     : {};
@@ -234,25 +339,59 @@ ${scenarioCalculatorRegistry.plannerInstructions()}`,
   };
 }
 
-/** The reasoning parameters this model accepts — empty for pre-4.6 models. */
-function reasoningParams(model: string, slot: AnthropicSlotId): {
-  thinking?: typeof ADAPTIVE_THINKING | typeof DISABLED_THINKING;
+/**
+ * The reasoning parameters this model accepts — empty for pre-4.6 models.
+ *
+ * A slot set to disabled thinking gets the nearest the model allows rather than
+ * `{ type: 'disabled' }`, which Opus 5.5 and Sonnet 5.5 reject: sent as-is, the
+ * setting would take the primary provider down instead of making it cheaper.
+ */
+export function reasoningParams(model: string, slot: AnthropicSlotId): {
+  thinking?: Anthropic.ThinkingConfigParam;
   output_config?: { effort: EffortLevel };
 } {
-  if (!supportsAdaptiveThinking(model)) return {};
+  const profile = claudeRequestProfile(model);
+  if (profile.thinking === 'unsupported') return {};
 
-  // Effort is deliberately omitted when thinking is off. It is the setting that
-  // tunes how much thinking happens, so it has nothing to act on — and the
-  // combination is rejected outright above `high` on some models, which would
-  // take the primary provider down for a setting that was doing nothing.
   if (getActiveGenerationSetting(slot, 'thinking') === 'disabled') {
-    return { thinking: DISABLED_THINKING };
+    return thinkingOffParams(profile);
   }
 
   return {
     thinking: ADAPTIVE_THINKING,
     output_config: { effort: resolveEffort(slot) },
   };
+}
+
+/**
+ * Raised when Claude's safety classifiers decline a request: HTTP 200 with
+ * `stop_reason: 'refusal'`, and no usable answer. Throwing rather than returning
+ * the text sends the question down the same path as an outage, so the answer
+ * pipeline resets any streamed text and answers from the OpenAI fallback, and
+ * the calculator panel drops its reading.
+ */
+export class ClaudeRefusalError extends Error {
+  readonly model: string;
+  readonly category: string | null;
+
+  constructor(model: string, category: string | null) {
+    super(`Claude declined the request (model=${model}, category=${category ?? 'unspecified'}).`);
+    this.name = 'ClaudeRefusalError';
+    this.model = model;
+    this.category = category;
+  }
+}
+
+/**
+ * Throw on a refusal. Only the model and category are reported; the request
+ * carries a user's financial data, so none of it goes to Sentry.
+ */
+function throwIfRefused(response: Anthropic.Message, model: string): void {
+  if (response.stop_reason !== 'refusal') return;
+  const error = new ClaudeRefusalError(model, response.stop_details?.category ?? null);
+  console.warn(`Ask Linc: ${error.message}`);
+  Sentry.captureMessage(`Ask Linc: ${error.message}`, 'warning');
+  throw error;
 }
 
 /**
@@ -306,6 +445,7 @@ export async function askClaude(
 
   reportIfTruncated(response.stop_reason, model);
   options.onStopReason?.(response.stop_reason ?? null);
+  throwIfRefused(response, model);
 
   const textBlock = response.content.find((block): block is Anthropic.TextBlock => block.type === 'text');
   return textBlock?.text ?? '';
@@ -346,6 +486,9 @@ export async function askClaudeStream(
   const finalMessage = await stream.finalMessage();
   reportIfTruncated(finalMessage.stop_reason, model);
   options.onStopReason?.(finalMessage.stop_reason ?? null);
+  // A refusal can arrive mid-stream, after some text has gone to the browser;
+  // the pipeline's fallback path resets the streamed answer before retrying.
+  throwIfRefused(finalMessage, model);
 
   const textBlock = finalMessage.content.find((block): block is Anthropic.TextBlock => block.type === 'text');
   return textBlock?.text ?? '';

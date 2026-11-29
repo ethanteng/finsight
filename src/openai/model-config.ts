@@ -172,7 +172,7 @@ function thinkingSetting(shippedDefault: string): GenerationSettingMeta {
     id: 'thinking',
     label: 'Thinking',
     description:
-      'Whether the model reasons before answering. Adaptive lets it decide per question; disabled trades answer quality for latency and cost. Never sent to models older than the 4.6 generation, which cannot accept it.',
+      'Whether the model reasons before answering. Adaptive lets it decide per question; disabled trades answer quality for latency and cost. Never sent to models older than the 4.6 generation, which cannot accept it. Models that cannot turn thinking off (Opus 5.5, Fable and newer) run at low effort instead, and Sonnet 5.5 uses its own off switch.',
     kind: 'enum',
     options: ['adaptive', 'disabled'],
     omittable: false,
