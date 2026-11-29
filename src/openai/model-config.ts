@@ -256,7 +256,8 @@ function temperatureSetting(shippedDefault: string, description: string): Genera
  * model's own default until an admin asks for something else.
  */
 const LEVEL_REJECTION_NOTE =
-  ' Each model accepts only some levels; one it rejects is dropped, the call is retried without it, and the rejection is reported to Sentry.';
+  ' Each model accepts only some levels; one it rejects is dropped, the call is retried without it, and the rejection is reported to Sentry.'
+  + ' The level is then left out for that model until the server restarts, even though this panel still shows it as sent.';
 
 /**
  * OpenAI's `reasoning_effort`. Newer models default to `medium`, which is slow
@@ -267,7 +268,9 @@ function reasoningEffortSetting(description: string): GenerationSettingMeta {
   return {
     id: 'reasoningEffort',
     label: 'Reasoning effort',
-    description: description + ' Not sent to models that do not reason, such as gpt-4o.' + LEVEL_REJECTION_NOTE,
+    description: description
+      + ' Not sent to models that do not reason, such as gpt-4o. On the models that do, Max completion tokens covers the reasoning as well as the reply, so raise it before raising the effort.'
+      + LEVEL_REJECTION_NOTE,
     kind: 'enum',
     options: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
     omittable: true,
