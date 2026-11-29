@@ -132,6 +132,15 @@ const DIRECT_EQUITY_TYPES = new Set([
 
 const FUND_LABEL_SIGNAL = /\b(?:collective|etf|fund|index|pooled|portfolio)\b/i;
 const ADR_TYPE_SIGNAL = /\b(?:adrs?|ads|gdrs?|depos(?:itary|itory) (?:receipts?|shares?))\b/i;
+/**
+ * A Treasury bill balance the custodian did not identify as one issue.
+ *
+ * Auction records need a CUSIP or a coupon and a maturity. Public's T-bill
+ * product arrives as one line named "Treasury Bills" with neither, so the
+ * generic fixed-income rule would give it the ten-year series. A bill has no
+ * such duration. Notes, bonds, and funds do not match this name.
+ */
+const TREASURY_BILL_BALANCE_NAME = /^treasury bills?$/;
 
 function declaredHoldingTypes(
   holding: Holding,
@@ -315,6 +324,12 @@ function resolveHoldingExposure(
       confidence: 'high',
       unsupportedAssetClass: 'credit',
     };
+  }
+  if (isDeclaredFixedIncomeType(specificAssetType) && TREASURY_BILL_BALANCE_NAME.test(securityName.trim())) {
+    // Same sleeve as a bill the auction records identified. Allocation still
+    // shows Fixed Income from the custodian type; only the simulated duration
+    // changes.
+    return { weights: { ...EMPTY_WEIGHTS, cash: 1 }, method: 'provider', confidence: 'high' };
   }
   if (isDeclaredFixedIncomeType(specificAssetType)) {
     return { weights: { ...EMPTY_WEIGHTS, nominalBonds: 1 }, method: 'provider', confidence: 'high' };
