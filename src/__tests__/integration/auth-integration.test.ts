@@ -31,6 +31,23 @@ jest.mock('../../data/orchestrator', () => ({
 
 const prisma = new PrismaClient();
 
+/**
+ * Enter the code registration mailed, as the signup would. Every new account
+ * is refused by the product until it does.
+ */
+async function verifyByCode(token: string, email: string) {
+  const code = await prisma.emailVerificationCode.findFirst({
+    where: { user: { email: email.toLowerCase() }, used: false },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (!code) throw new Error('Registration mailed no verification code');
+  const response = await request(await getApp())
+    .post('/auth/verify-email')
+    .set('Authorization', `Bearer ${token}`)
+    .send({ code: code.code });
+  expect(response.status).toBe(200);
+}
+
 describe('Authentication Integration', () => {
   // Check if we're actually in GitHub Actions (not just CI=true set locally)
   // Even if CI=true is set locally, we're still on macOS which has permission issues
@@ -244,6 +261,7 @@ describe('Authentication Integration', () => {
       let token = authToken;
       if (registerResponse.status === 201) {
         token = registerResponse.body.token;
+        await verifyByCode(token, testUser.email);
       } else if (registerResponse.status === 409) {
         // User exists, try to login to get token
         const loginResponse = await request(app)
@@ -272,6 +290,30 @@ describe('Authentication Integration', () => {
       // assertion just as well and told us nothing.
       expect(response.status).toBe(200);
       expect(response.body).toHaveProperty('answer');
+    });
+
+    itNetwork('should refuse a new account until its code is entered', async () => {
+      const app = await getApp();
+      const registerResponse = await request(app)
+        .post('/auth/register')
+        .send(testUser)
+        .expect(201);
+      const token = registerResponse.body.token;
+
+      const refused = await request(app)
+        .post('/ask/display-real')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ question: 'What is my account balance?' });
+      expect(refused.status).toBe(403);
+      expect(refused.body.code).toBe('EMAIL_NOT_VERIFIED');
+
+      await verifyByCode(token, testUser.email);
+
+      const allowed = await request(app)
+        .post('/ask/display-real')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ question: 'What is my account balance?' });
+      expect(allowed.status).toBe(200);
     });
 
     itNetwork('should reject access without token', async () => {
@@ -310,6 +352,7 @@ describe('Authentication Integration', () => {
       let token = authToken;
       if (registerResponse.status === 201) {
         token = registerResponse.body.token;
+        await verifyByCode(token, testUser.email);
       } else if (registerResponse.status === 409) {
         // User exists, try to login to get token
         const loginResponse = await request(app)
@@ -344,6 +387,7 @@ describe('Authentication Integration', () => {
       let token = authToken;
       if (registerResponse.status === 201) {
         token = registerResponse.body.token;
+        await verifyByCode(token, testUser.email);
       } else if (registerResponse.status === 409) {
         // User exists, try to login to get token
         const loginResponse = await request(app)
