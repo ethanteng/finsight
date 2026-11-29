@@ -6,7 +6,7 @@ import { FinancialDataService } from './services/financial-data-service';
 import { SnapTradeService } from './snaptrade';
 import { TransactionSyncService } from './services/transaction-sync-service';
 import { matchAccountsAcrossConnections, toConnectionAccount } from './services/plaid-connection-supersede';
-import { normalizeAssetType } from './services/asset-class';
+import { assetTypeFromTreasuryCusip, normalizeAssetType } from './services/asset-class';
 import { normalizeLabel } from './services/label-normalization';
 import { getProviderRequestTimeoutMs } from './services/provider-request-policy';
 import { isTargetDateFundHolding, TARGET_DATE_ASSET_TYPE } from './services/target-date-fund';
@@ -282,7 +282,12 @@ const analyzePortfolio = (holdings: any[], securities: any[]) => {
       declaredAssetTypes,
     )
       ? TARGET_DATE_ASSET_TYPE
-      : normalizeAssetType(declaredAssetType);
+      // Same rule as ingestion: an untyped Treasury is identified by its CUSIP.
+      : assetTypeFromTreasuryCusip(declaredAssetType, [
+        security?.cusip,
+        security?.ticker_symbol,
+        holding.ticker_symbol,
+      ]) ?? normalizeAssetType(declaredAssetType);
 
     if (!allocation[assetType]) {
       allocation[assetType] = 0;

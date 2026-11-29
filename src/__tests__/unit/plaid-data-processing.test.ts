@@ -395,6 +395,23 @@ describe('analyzePortfolio', () => {
     ]);
   });
 
+  it('counts an untyped Treasury as fixed income by its CUSIP', () => {
+    const holdings = [
+      { security_id: 'tsy', institution_value: 2_000 },
+      { security_id: 'other', institution_value: 1_000 },
+    ];
+    const treasurySecurities = [
+      { security_id: 'tsy', type: null, cusip: '91282CAB7', name: 'US Treasury Note' },
+      // A stated type stays as stated, even on a Treasury CUSIP.
+      { security_id: 'other', type: 'cash', cusip: '912797AA5', name: 'US Treasury Bill' },
+    ];
+
+    expect(analyzePortfolio(holdings, treasurySecurities).assetAllocation).toEqual([
+      { type: 'Fixed Income', value: 2_000, percentage: (2_000 / 3_000) * 100 },
+      { type: 'Cash', value: 1_000, percentage: (1_000 / 3_000) * 100 },
+    ]);
+  });
+
   it('treats a missing institution_value as zero rather than producing NaN', () => {
     const holdings = [{ security_id: 'sec-1', institution_value: 1000 }, { security_id: 'sec-2' }];
     const result = analyzePortfolio(holdings, securities);

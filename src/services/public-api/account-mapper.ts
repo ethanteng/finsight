@@ -84,6 +84,32 @@ export function publicAccountKind(accountType: string | null | undefined): strin
 }
 
 /**
+ * What a position in a single-asset-class Public product is, when the position
+ * itself does not say.
+ *
+ * Public serves these accounts only through tax lots, and a lot carries no
+ * instrument type, so every Treasury in a Treasury Account arrived untyped and
+ * was counted under Unrecognized holdings. The account type is Public stating
+ * what the product holds -- a Treasury Account holds US Treasuries, a Bond
+ * Account holds bonds -- so this is the custodian's declaration, not a guess
+ * from a name. Written in Public's own instrument vocabulary, the value
+ * `portfolio/v2` would have sent had it served the account, so classification
+ * downstream needs no Public-specific rule.
+ *
+ * Absent for every other account type. A brokerage or IRA can hold anything,
+ * and an untyped position there stays untyped.
+ */
+const ACCOUNT_INSTRUMENT_TYPES: Record<string, string> = {
+  TREASURY: 'TREASURY',
+  BOND_ACCOUNT: 'BOND',
+};
+
+export function publicAccountInstrumentType(accountType: string | null | undefined): string | null {
+  const key = String(accountType || '').toUpperCase();
+  return ACCOUNT_INSTRUMENT_TYPES[key] ?? null;
+}
+
+/**
  * The account's value.
  *
  * `totalAccountValue` as reported wins over anything derived. The managed-yield
@@ -198,6 +224,9 @@ export interface MappedPublicHolding {
 
 export function mapPublicHoldings(portfolio: PublicPortfolio, observedAt: string): MappedPublicHolding[] {
   const accountId = publicAccountId(portfolio.accountId);
+  // The position's own type wins; the product's fills in only where the
+  // position has none, which is every position read from tax lots.
+  const productInstrumentType = publicAccountInstrumentType(portfolio.accountType);
   return portfolio.positions
     .filter(position => position.symbol || position.name)
     .map(position => {
@@ -217,7 +246,7 @@ export function mapPublicHoldings(portfolio: PublicPortfolio, observedAt: string
         quantity: position.quantity,
         iso_currency_code: 'USD',
         security_name: position.name ?? undefined,
-        security_type: position.instrumentType ?? undefined,
+        security_type: position.instrumentType ?? productInstrumentType ?? undefined,
         ticker_symbol: position.symbol ?? undefined,
       };
     });

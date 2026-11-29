@@ -1,9 +1,54 @@
 import { describe, expect, it } from '@jest/globals';
 import {
+  assetTypeFromTreasuryCusip,
+  isUsTreasuryCusip,
   mergeAssetAllocation,
   normalizeAssetType,
   resolveAssetTypeWithHeuristics,
 } from '../../services/asset-class';
+
+describe('isUsTreasuryCusip', () => {
+  it.each([
+    ['91282CAB7', 'note, 91282C'],
+    ['912828YK0', 'note, 912828'],
+    ['912797AA5', 'bill, 912797'],
+    ['912810TM0', 'bond, 912810'],
+    ['912821LQ6', 'note-corpus STRIP, 912821'],
+    [' 91282cab7 ', 'case and whitespace'],
+  ])('recognizes %s (%s)', cusip => {
+    expect(isUsTreasuryCusip(cusip)).toBe(true);
+  });
+
+  it.each<[unknown, string]>([
+    ['91282CAB8', 'wrong check digit'],
+    ['912909108', 'U.S. Steel: a 912 issuer that is not the Treasury'],
+    ['037833100', 'Apple'],
+    ['AAPL', 'a ticker'],
+    ['91282CAB', 'too short'],
+    [null, 'no value'],
+    [912797, 'a number'],
+  ])('rejects %s (%s)', value => {
+    expect(isUsTreasuryCusip(value)).toBe(false);
+  });
+});
+
+describe('assetTypeFromTreasuryCusip', () => {
+  it.each([undefined, null, '', 'Unknown', 'Security type is not defined', 'N/A'])(
+    'types an untyped Treasury (%s) as Fixed Income',
+    rawType => {
+      expect(assetTypeFromTreasuryCusip(rawType, [null, '91282CAB7'])).toBe('Fixed Income');
+    },
+  );
+
+  it('never overrides a type the provider stated', () => {
+    expect(assetTypeFromTreasuryCusip('Common Stock', ['91282CAB7'])).toBeNull();
+    expect(assetTypeFromTreasuryCusip('Cash', ['912797AA5'])).toBeNull();
+  });
+
+  it('leaves an untyped non-Treasury unresolved', () => {
+    expect(assetTypeFromTreasuryCusip('Security type is not defined', ['AAPL', '037833100'])).toBeNull();
+  });
+});
 
 describe('normalizeAssetType', () => {
   it('collapses provider casing differences onto one label', () => {

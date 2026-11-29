@@ -113,6 +113,75 @@ export function normalizeAssetType(rawType: unknown): string {
   return ASSET_TYPE_ALIASES[key] || normalizeLabel(key, UNKNOWN_ASSET_TYPE);
 }
 
+/**
+ * CUSIP issuer numbers (the first six characters) the US Treasury issues under:
+ * bills (912795-912797), bonds (912810), notes (912827, 912828, 91282C),
+ * STRIPS corpus (912803, 912820, 912821) and STRIPS interest (912833, 912834).
+ * 912821 is the note-corpus root assigned in 2018 when 912820 started to run
+ * out; corpus STRIPS issued since then use it. Callable corpus (912800) and
+ * book-entry coupons (912815) are the other roots on TreasuryDirect's table.
+ * An issuer number belongs to one issuer, so a match is the security's
+ * identity, not a reading of its name. Exact six-character issuers rather
+ * than a `912` prefix: 912909 is U.S. Steel.
+ */
+const US_TREASURY_CUSIP_ISSUERS = new Set([
+  '912795', '912796', '912797',
+  '912800', '912803', '912810',
+  '912815', '912820', '912821',
+  '912827', '912828', '91282C',
+  '912833', '912834',
+]);
+
+function cusipCharValue(char: string): number {
+  if (char >= '0' && char <= '9') return Number(char);
+  if (char >= 'A' && char <= 'Z') return char.charCodeAt(0) - 55;
+  return { '*': 36, '@': 37, '#': 38 }[char] ?? NaN;
+}
+
+/** The CUSIP check digit: doubled every second character, digits summed, modulo 10. */
+function cusipCheckDigitIsValid(cusip: string): boolean {
+  let sum = 0;
+  for (let index = 0; index < 8; index++) {
+    let value = cusipCharValue(cusip[index]);
+    if (index % 2 === 1) value *= 2;
+    sum += Math.floor(value / 10) + (value % 10);
+  }
+  return (10 - (sum % 10)) % 10 === Number(cusip[8]);
+}
+
+/**
+ * True when the value is the CUSIP of a US Treasury bill, note, bond or STRIP.
+ *
+ * Providers that cannot type a Treasury still identify it: SnapTrade and Public
+ * use the CUSIP as its symbol, and Plaid sends it as `cusip`. The check digit
+ * keeps an ordinary ticker or a mistyped id from passing for one.
+ */
+export function isUsTreasuryCusip(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const cusip = value.trim().toUpperCase();
+  return /^[0-9A-Z*@#]{8}[0-9]$/.test(cusip)
+    && US_TREASURY_CUSIP_ISSUERS.has(cusip.slice(0, 6))
+    && cusipCheckDigitIsValid(cusip);
+}
+
+/**
+ * `Fixed Income` for a security its provider left untyped (no type, or a
+ * placeholder such as SnapTrade's "Security type is not defined") when one of
+ * its identifiers is a US Treasury CUSIP; null otherwise.
+ *
+ * A type the provider did state is never overridden. Without this, every
+ * Treasury SnapTrade could not type was counted under Unrecognized holdings,
+ * while one it sent with no type at all happened to reach the account-name
+ * fallback and land in Fixed Income -- the same security class split in two.
+ */
+export function assetTypeFromTreasuryCusip(
+  rawType: unknown,
+  identifiers: readonly unknown[]
+): string | null {
+  if (normalizeAssetType(rawType) !== UNKNOWN_ASSET_TYPE) return null;
+  return identifiers.some(isUsTreasuryCusip) ? 'Fixed Income' : null;
+}
+
 /** True when the raw type maps to a known asset class rather than a passthrough label. */
 export function hasAssetTypeAlias(rawType: unknown): boolean {
   const key = caseFoldKey(rawType);
