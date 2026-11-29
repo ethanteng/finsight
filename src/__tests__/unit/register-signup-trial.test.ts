@@ -49,6 +49,14 @@ jest.mock('../../auth/middleware', () => ({
     req.user = { id: 'user-1', email: 'new@example.com', tier: 'premium' };
     next();
   },
+  authenticateForEmailVerification: (
+    req: { user?: unknown },
+    _res: unknown,
+    next: () => void,
+  ) => {
+    req.user = { id: 'user-1', email: 'new@example.com', tier: 'premium' };
+    next();
+  },
 }));
 
 const created = {
@@ -59,6 +67,9 @@ const created = {
   emailVerified: false,
   createdAt: new Date('2026-10-06T05:00:00.000Z'),
 };
+
+/** Whether verification finds the account still waiting on its code. */
+let pending = true;
 
 /** The account as `activateVerifiedSignup` reads it once the code is in. */
 const account = {
@@ -120,10 +131,14 @@ describe('registration and the signup trial', () => {
     jest.spyOn(console, 'error').mockImplementation(() => {});
     for (const name of ENV) previous.set(name, process.env[name]);
     process.env.STRIPE_SECRET_KEY = 'sk_test_dummy';
-    // Registration's existence check finds nobody; the activation read finds
-    // the new no-card account.
-    prisma.user.findUnique.mockImplementation(async (args) => (args?.select?._count ? account : null));
-    prisma.user.updateMany.mockResolvedValue({ count: 1 });
+    // Registration's existence check finds nobody; verification finds the
+    // new account still pending, and the activation read finds it no-card.
+    pending = true;
+    prisma.user.findUnique.mockImplementation(async (args) => {
+      if (args?.select?._count) return account;
+      if (args?.select?.emailVerificationPending) return { emailVerificationPending: pending };
+      return null;
+    });
   });
 
   afterEach(() => {
@@ -157,9 +172,9 @@ describe('registration and the signup trial', () => {
     expect(params.trialEndsAt.getTime()).toBeLessThanOrEqual(after + 30 * DAY);
   });
 
-  // Two tabs submitting one code: only the request that cleared the flag grants.
-  it('grants once however many requests verify the account', async () => {
-    prisma.user.updateMany.mockResolvedValue({ count: 0 });
+  // An account from before the code was required has nothing waiting on it.
+  it('grants nothing to an account that was not waiting on its code', async () => {
+    pending = false;
 
     const res = await verify();
 
@@ -196,11 +211,11 @@ describe('registration and the signup trial', () => {
     await register({ stripeSessionId: 'cs_test_123', tier: 'premium' });
     expect(trials.grant).not.toHaveBeenCalled();
 
-    prisma.user.findUnique.mockImplementation(async (args) => (
-      args?.select?._count
-        ? { ...account, subscriptionStatus: 'active', _count: { subscriptions: 1 } }
-        : null
-    ));
+    prisma.user.findUnique.mockImplementation(async (args) => {
+      if (args?.select?._count) return { ...account, subscriptionStatus: 'active', _count: { subscriptions: 1 } };
+      if (args?.select?.emailVerificationPending) return { emailVerificationPending: true };
+      return null;
+    });
     const res = await verify();
 
     expect(res.status).toBe(200);

@@ -17,6 +17,9 @@ export const VERIFY_EMAIL_PATH = '/verify-email';
 export const VERIFY_EMAIL_SEND_PARAM = 'send';
 export const VERIFY_EMAIL_SEND_PATH = `${VERIFY_EMAIL_PATH}?${VERIFY_EMAIL_SEND_PARAM}=1`;
 
+/** The API's refusal code for a session that still owes its code. */
+export const EMAIL_NOT_VERIFIED_CODE = 'EMAIL_NOT_VERIFIED';
+
 /**
  * Send an unverified session to the code page from any signed-in page that is
  * not `/app` (which checks this itself, as part of its own session check).

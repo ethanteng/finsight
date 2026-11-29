@@ -40,6 +40,20 @@ export async function authenticateUser(
 }
 
 /**
+ * The three verification-code endpoints: an unverified account, and one whose
+ * subscription has lapsed as well. A paid signup that never entered its code
+ * and was then canceled would otherwise be refused the code (lapsed) and
+ * refused a renewal (unverified), with no way to fix either.
+ */
+export async function authenticateForEmailVerification(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  await authenticate(req, res, next, { allowUnverifiedEmail: true, allowLapsedSubscription: true });
+}
+
+/**
  * Authenticate an account whether or not its address is verified.
  *
  * Mount this only where an unverified account has to get through: reading its
@@ -220,11 +234,11 @@ export function optionalAuth(
   next();
 } 
 
-export function adminAuth(
+export async function adminAuth(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
-): void {
+): Promise<void> {
   // First, ensure user is authenticated
   if (!req.user) {
     res.status(401).json({ error: 'Authentication required for admin access' });
@@ -245,6 +259,36 @@ export function adminAuth(
   if (!allowedAdminEmails.includes(userEmail)) {
     console.warn(`Admin access denied for email: ${req.user.email}`);
     res.status(403).json({ error: 'Admin access denied' });
+    return;
+  }
+
+  /*
+   * An allowed address is not enough on its own. The admin routes trust the
+   * email the global `optionalAuth` copied out of the JWT, so an operator
+   * address that has no account yet could be registered by anyone and used
+   * at once. Read the account: it must exist, be active, and have proved its
+   * address — a registration under an operator address stays pending until
+   * the code mailed to that address is entered, which only the operator can do.
+   */
+  try {
+    const account = await getPrismaClient().user.findUnique({
+      where: { id: req.user.id },
+      select: { email: true, isActive: true, emailVerificationPending: true }
+    });
+    if (!account || !account.isActive || account.email.toLowerCase() !== userEmail) {
+      res.status(401).json({ error: 'User not found or account deactivated' });
+      return;
+    }
+    if (account.emailVerificationPending) {
+      res.status(403).json({
+        error: 'Verify your email address to continue.',
+        code: EMAIL_NOT_VERIFIED_CODE,
+      });
+      return;
+    }
+  } catch (error) {
+    console.error('Admin authentication error:', error);
+    res.status(500).json({ error: 'Authentication error' });
     return;
   }
 

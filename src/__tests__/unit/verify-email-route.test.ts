@@ -14,8 +14,9 @@ jest.mock('../../auth/resend-email', () => ({
   ...jest.requireActual('../../auth/resend-email'),
   sendEmailVerificationCode: (...args: unknown[]) => sendVerificationCode(...(args as [])),
 }));
+const grant = jest.fn<Promise<unknown>, unknown[]>(async () => ({}));
 jest.mock('../../services/stripe', () => ({
-  stripeService: { grantAdminTrial: jest.fn(async () => ({})) },
+  stripeService: { grantAdminTrial: (...args: unknown[]) => grant(...args) },
 }));
 jest.mock('../../services/mailerlite-subscribe', () => ({
   ...jest.requireActual('../../services/mailerlite-subscribe'),
@@ -30,6 +31,10 @@ let userId = 'user-1';
 jest.mock('../../auth/middleware', () => ({
   ...jest.requireActual('../../auth/middleware'),
   authenticateUserAllowUnverifiedEmail: (req: { user?: unknown }, _res: unknown, next: () => void) => {
+    req.user = { id: userId, email: 'new@example.com', tier: 'premium' };
+    next();
+  },
+  authenticateForEmailVerification: (req: { user?: unknown }, _res: unknown, next: () => void) => {
     req.user = { id: userId, email: 'new@example.com', tier: 'premium' };
     next();
   },
@@ -69,10 +74,40 @@ function buildApp() {
 
 const liveCode = () => ({ id: 'code-1', used: false, expiresAt: new Date(Date.now() + 60_000) });
 
+/** The account as the route reads it: its pending flag, then what activation needs. */
+function pendingAccount(pending: boolean) {
+  prisma.user.findUnique.mockImplementation(async (args: unknown) => {
+    const select = (args as { select?: Record<string, unknown> })?.select ?? {};
+    if (select._count) {
+      return {
+        email: 'new@example.com',
+        tier: 'premium',
+        createdAt: new Date(),
+        subscriptionStatus: 'inactive',
+        acquisition: null,
+        _count: { subscriptions: 0 },
+      };
+    }
+    return { emailVerificationPending: pending };
+  });
+}
+
 describe('POST /auth/verify-email', () => {
+  const previousStripeKey = process.env.STRIPE_SECRET_KEY;
+
+  beforeAll(() => {
+    process.env.STRIPE_SECRET_KEY = 'sk_test_dummy';
+  });
+
+  afterAll(() => {
+    if (previousStripeKey === undefined) delete process.env.STRIPE_SECRET_KEY;
+    else process.env.STRIPE_SECRET_KEY = previousStripeKey;
+  });
+
   beforeEach(() => {
     jest.clearAllMocks();
     userId = `user-${Math.random()}`;
+    pendingAccount(false);
     prisma.emailVerificationCode.findFirst.mockResolvedValue(null);
     prisma.emailVerificationCode.updateMany.mockResolvedValue({ count: 1 });
   });
@@ -90,8 +125,8 @@ describe('POST /auth/verify-email', () => {
 
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('Invalid verification code');
-    expect(prisma.user.updateMany).not.toHaveBeenCalled();
     expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(grant).not.toHaveBeenCalled();
   });
 
   it('refuses an expired code', async () => {
@@ -101,7 +136,7 @@ describe('POST /auth/verify-email', () => {
 
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('Verification code has expired');
-    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
   });
 
   // Two submits of one code race past the `used` read; only one claims it.
@@ -112,29 +147,60 @@ describe('POST /auth/verify-email', () => {
     const res = await request(buildApp()).post('/auth/verify-email').send({ code: '123456' });
 
     expect(res.status).toBe(400);
-    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(grant).not.toHaveBeenCalled();
   });
 
-  it('clears the pending flag in the same write that records the proof', async () => {
+  /*
+   * The flag is what makes checkout refuse the account, so it stays set until
+   * the trial grant has finished. Clearing it first let a Checkout minted in
+   * another tab, while the grant was still talking to Stripe, finish beside
+   * the trial and bill twice.
+   */
+  it('starts the trial before it clears the pending flag', async () => {
     prisma.emailVerificationCode.findFirst.mockResolvedValue(liveCode());
+    pendingAccount(true);
 
     const res = await request(buildApp()).post('/auth/verify-email').send({ code: '123456' });
 
     expect(res.status).toBe(200);
-    expect(prisma.user.updateMany).toHaveBeenCalledWith({
-      where: { id: userId, emailVerificationPending: true },
+    expect(grant).toHaveBeenCalledTimes(1);
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: userId },
+      data: { emailVerified: true, emailVerificationPending: false },
+    });
+    expect(grant.mock.invocationCallOrder[0]).toBeLessThan(prisma.user.update.mock.invocationCallOrder[0]);
+  });
+
+  // The code is spent and the address proved; a retry could only be refused.
+  it('still verifies the account when the activation fails', async () => {
+    prisma.emailVerificationCode.findFirst.mockResolvedValue(liveCode());
+    pendingAccount(true);
+    grant.mockRejectedValueOnce(new Error('Stripe is down'));
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    const res = await request(buildApp()).post('/auth/verify-email').send({ code: '123456' });
+    quiet.mockRestore();
+
+    expect(res.status).toBe(200);
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: userId },
       data: { emailVerified: true, emailVerificationPending: false },
     });
   });
 
   it('just marks an account from before the code was required as verified', async () => {
     prisma.emailVerificationCode.findFirst.mockResolvedValue(liveCode());
-    prisma.user.updateMany.mockResolvedValueOnce({ count: 0 });
+    pendingAccount(false);
 
     const res = await request(buildApp()).post('/auth/verify-email').send({ code: '123456' });
 
     expect(res.status).toBe(200);
-    expect(prisma.user.update).toHaveBeenCalledWith({ where: { id: userId }, data: { emailVerified: true } });
+    expect(grant).not.toHaveBeenCalled();
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: userId },
+      data: { emailVerified: true, emailVerificationPending: false },
+    });
   });
 
   it('stops guessing after ten tries per account in a code\'s lifetime', async () => {

@@ -8,6 +8,7 @@
  */
 import { Response, NextFunction } from 'express';
 import {
+  authenticateForEmailVerification,
   authenticateUser,
   authenticateUserAllowUnverifiedEmail,
   requireAuthAllowLapsedSubscription,
@@ -81,6 +82,29 @@ describe('the email verification gate', () => {
     await requireAuthAllowLapsedSubscription(req as AuthenticatedRequest, res as Response, next);
 
     expect(next).toHaveBeenCalled();
+  });
+
+  /*
+   * A paid signup that never entered its code and was then canceled. Refused
+   * the code for being lapsed, and refused a renewal for being unverified, it
+   * could do neither, so the code endpoints let a lapsed account through too.
+   */
+  it('lets a lapsed signup still waiting on its code reach the code endpoints', async () => {
+    withAccount({ emailVerified: false, emailVerificationPending: true, subscriptionStatus: 'canceled' });
+
+    await authenticateForEmailVerification(req as AuthenticatedRequest, res as Response, next);
+
+    expect(res.status).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('keeps the lapsed refusal everywhere else', async () => {
+    withAccount({ emailVerified: false, emailVerificationPending: true, subscriptionStatus: 'canceled' });
+
+    await authenticateUserAllowUnverifiedEmail(req as AuthenticatedRequest, res as Response, next);
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(next).not.toHaveBeenCalled();
   });
 
   it('leaves an unverified account from before the code was required alone', async () => {

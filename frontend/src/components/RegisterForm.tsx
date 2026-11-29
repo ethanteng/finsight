@@ -152,17 +152,19 @@ const COAST_FIRE_TRIAL_COPY = {
  * The two calculator arrivals that hold a saved run. The calculators show
  * their answer on the page and lock the details Ask Linc adds; the account is
  * where those open, with the run as the first decision. This page says what is
- * behind the password and the one step after it: the six-digit code every new
- * account enters (see `auth/routes`), skipped only when the visitor followed
- * our email here, which already proved the address. Like the email, it states
- * no figure from the run.
+ * behind the password and the step that may follow it: the six-digit code
+ * every new account enters (see `auth/routes`). Only the server knows whether
+ * this arrival's token already proved the address — one handed to the results
+ * page did not, and a results email for a new address almost always carries
+ * that same token — so the copy says the code may come rather than promising
+ * it or ruling it out. Like the email, it states no figure from the run.
  */
 const COAST_FIRE_RESULT_WAITING_COPY = {
   ...COAST_FIRE_TRIAL_COPY,
   eyebrow: 'Your Coast FIRE plan is saved',
   title: 'Choose a password to unlock it.',
   description:
-    'Your run opens in Ask Linc as your first decision, ready for the details the calculator leaves out. We’ll email you a code to confirm your address first.',
+    'Your run opens in Ask Linc as your first decision, ready for the details the calculator leaves out. If we need to confirm your address, we’ll email you a code first.',
   benefits: [
     'Pick up from your Coast FIRE result as your first decision',
     'Add what you still save, Social Security, a partner, taxes and health coverage',
@@ -177,7 +179,7 @@ const RETIREMENT_RESULT_WAITING_COPY = {
   eyebrow: 'Your retirement plan is saved',
   title: 'Choose a password to unlock it.',
   description:
-    'Your run opens in Ask Linc as your first decision, ready for the details the calculator leaves out. We’ll email you a code to confirm your address first.',
+    'Your run opens in Ask Linc as your first decision, ready for the details the calculator leaves out. If we need to confirm your address, we’ll email you a code first.',
   benefits: [
     'Pick up from your retirement result as your first decision',
     'Add a pension, a partner, taxes and health coverage',

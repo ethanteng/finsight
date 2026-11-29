@@ -42,15 +42,24 @@ address is not yet proved, and cleared by the code that proves it.
   - `POST /auth/logout`;
   - `POST /auth/calculator-lead`.
 
-  The billing routes (`requireAuthAllowLapsedSubscription`) stay open too.
+  The billing routes (`requireAuthAllowLapsedSubscription`) stay open too, and
+  the three code endpoints (`authenticateForEmailVerification`) also let a
+  lapsed subscription through. Otherwise a paid signup that never entered its
+  code and was then canceled would be refused the code for being lapsed and
+  refused a renewal for being unverified. Sign-in sends such an account to the
+  code page before it looks at the subscription.
+
   Routes that rely only on the global `optionalAuth` are not gated, the same as
-  the lapsed-subscription gate.
+  the lapsed-subscription gate. The admin routes are the exception: `adminAuth`
+  reads the account behind the session's address and refuses it while
+  pending. Without that, anyone could register an operator address that had
+  no account yet and use the admin pages at once.
 - **Registration holds back the trial and the list join.** For a pending
   account `/auth/register` mails the code and does nothing else external. When
-  the code is entered, `POST /auth/verify-email` clears the flag in the same
-  write that sets `emailVerified`, and only the request that cleared it runs
-  `activateVerifiedSignup`. For a no-card account (`inactive`, no
-  subscriptions), that function:
+  the code is entered, `POST /auth/verify-email` claims the code (single use),
+  runs `activateVerifiedSignup`, and only then clears the flag and sets
+  `emailVerified`. For a no-card account (`inactive`, no subscriptions), that
+  function:
   - runs the 30-day trial grant, awaited before the 200 for the reason
     `startSignupTrial` gives;
   - adds the address to the MailerLite trial group, plus the group of the page
@@ -58,10 +67,16 @@ address is not yet proved, and cleared by the code that proves it.
 
   A paid checkout linked its subscription at registration, so neither happens
   for it. The nightly `mailerlite-sync` skips pending accounts.
+
+  The flag clears last so that checkout keeps refusing the account until the
+  trial exists. If the process dies in between, the account stays pending and
+  asks for a new code, which activates it again; a second grant finds the
+  first trial, and a trial with no card never bills.
 - **No Checkout while pending.** `create-checkout-session` refuses a pending
-  account. Otherwise a Checkout minted before the code and finished after it
-  would sit beside the trial the code grants, and the account would be billed
-  twice.
+  account with `EMAIL_NOT_VERIFIED`, which `/subscribe` turns into a redirect
+  to the code page. Otherwise a Checkout minted before the code, or while the
+  code's trial grant is still running, and finished after it would sit beside
+  the trial, and the account would be billed twice.
 - **The emailed calculator link is still proof.** A lead token that only ever
   left the system inside a message to its own address registers the account
   with `emailVerified: true` and nothing pending. The trial and the list join

@@ -46,6 +46,14 @@ jest.mock('../../auth/middleware', () => ({
     req.user = { id: 'user-1', email: 'new@example.com', tier: 'premium' };
     next();
   },
+  authenticateForEmailVerification: (
+    req: { user?: unknown },
+    _res: unknown,
+    next: () => void,
+  ) => {
+    req.user = { id: 'user-1', email: 'new@example.com', tier: 'premium' };
+    next();
+  },
 }));
 
 const created = {
@@ -59,6 +67,8 @@ const created = {
 
 /** The account as `activateVerifiedSignup` reads it once the code is in. */
 let account: Record<string, unknown>;
+/** Whether verification finds the account still waiting on its code. */
+let pending = true;
 function noCardAccount(source = 'direct_or_unknown') {
   return {
     email: 'new@example.com',
@@ -137,7 +147,12 @@ describe('registration and the marketing list', () => {
       process.env[name] = value;
     }
     account = noCardAccount();
-    prisma.user.findUnique.mockImplementation(async (args) => (args?.select?._count ? account : null));
+    pending = true;
+    prisma.user.findUnique.mockImplementation(async (args) => {
+      if (args?.select?._count) return account;
+      if (args?.select?.emailVerificationPending) return { emailVerificationPending: pending };
+      return null;
+    });
   });
 
   afterEach(() => {
@@ -227,8 +242,8 @@ describe('registration and the marketing list', () => {
     expect(list.subscribe).not.toHaveBeenCalled();
   });
 
-  it('joins nothing when the account was already verified by another request', async () => {
-    prisma.user.updateMany.mockResolvedValueOnce({ count: 0 });
+  it('joins nothing for an account that was not waiting on its code', async () => {
+    pending = false;
 
     const res = await verifyAs('retirement_calculator');
 

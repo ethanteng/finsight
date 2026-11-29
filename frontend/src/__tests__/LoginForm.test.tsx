@@ -262,6 +262,30 @@ describe('LoginForm', () => {
     expect(localStorage.getItem('auth_token')).toBe('secure-token');
   });
 
+  /*
+   * Lapsed and unverified at once: a paid signup that never entered its code
+   * and was then canceled. Offering the renewal first would dead-end — checkout
+   * waits for the code — so the code page comes first, and the workspace's own
+   * subscription check sends the account back here to renew once it is in.
+   */
+  it('sends a lapsed account still waiting on its code to the code page, not the renewal', async () => {
+    global.fetch = jest.fn(async (url: RequestInfo | URL) => {
+      if (String(url).includes('/auth/login')) {
+        return { ok: true, json: async () => ({ token: 'secure-token', user: {}, emailVerificationPending: true }) };
+      }
+      return { ok: true, json: async () => ({ status: 'canceled', accessLevel: 'none' }) };
+    }) as unknown as typeof fetch;
+
+    render(<LoginForm />);
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'new@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'correct-password' } });
+    fireEvent.click(screen.getByRole('button', { name: /Sign in to your workspace/i }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/verify-email?send=1'));
+    expect(localStorage.getItem('auth_token')).toBe('secure-token');
+    expect(jest.mocked(global.fetch).mock.calls.some(([url]) => String(url).includes('/api/stripe/subscription-status'))).toBe(false);
+  });
+
   describe('arriving from a calculator with a run', () => {
     const TOKEN = 'e'.repeat(48);
     const INPUTS = {

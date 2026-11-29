@@ -270,6 +270,25 @@ describe('SubscribeRedirect', () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  /*
+   * A signed-in signup that has not entered its code. Checkout waits for the
+   * code, which is also what starts the no-card trial, so the page sends the
+   * visitor to the code page instead of reporting a failure.
+   */
+  it('sends an account still waiting on its code to the code page', async () => {
+    localStorage.setItem('auth_token', 'pending-token');
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 403,
+      json: async () => ({ error: 'Verify your email address before starting a subscription.', code: 'EMAIL_NOT_VERIFIED' }),
+    });
+
+    render(<SubscribeRedirect />);
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/verify-email?send=1'));
+    expect(screen.queryByText('We could not start your checkout')).not.toBeInTheDocument();
+  });
+
   it('still reports an ordinary failure as one', async () => {
     global.fetch = jest.fn().mockResolvedValue({
       ok: false,

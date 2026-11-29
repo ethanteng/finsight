@@ -10,6 +10,7 @@ import {
   verifyToken
 } from './utils';
 import {
+  authenticateForEmailVerification,
   authenticateUser,
   authenticateUserAllowUnverifiedEmail,
   AuthenticatedRequest,
@@ -947,11 +948,11 @@ async function sendFreshVerificationCode(
 }
 
 // Send email verification code
-router.post('/send-verification', authenticateUserAllowUnverifiedEmail, (req: AuthenticatedRequest, res: Response) =>
+router.post('/send-verification', authenticateForEmailVerification, (req: AuthenticatedRequest, res: Response) =>
   sendFreshVerificationCode(req, res, 'Verification code sent to your email'));
 
 // Resend verification code
-router.post('/resend-verification', authenticateUserAllowUnverifiedEmail, (req: AuthenticatedRequest, res: Response) =>
+router.post('/resend-verification', authenticateForEmailVerification, (req: AuthenticatedRequest, res: Response) =>
   sendFreshVerificationCode(req, res, 'Verification code resent to your email'));
 
 /*
@@ -970,7 +971,7 @@ const verifyEmailRateLimit = createFixedWindowRateLimit({
 });
 
 // Verify email with code
-router.post('/verify-email', authenticateUserAllowUnverifiedEmail, verifyEmailRateLimit, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/verify-email', authenticateForEmailVerification, verifyEmailRateLimit, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
 
@@ -1008,32 +1009,45 @@ router.post('/verify-email', authenticateUserAllowUnverifiedEmail, verifyEmailRa
       return res.status(400).json({ error: 'Verification code has already been used' });
     }
 
-    /*
-     * Cleared in the same write that records the proof, and only by the one
-     * request that finds it set — the trial and the list join below run once
-     * however many tabs submit. An account from before verification was
-     * required has nothing pending and is simply marked verified.
-     */
-    const activated = await prisma.user.updateMany({
-      where: { id: userId, emailVerificationPending: true },
-      data: { emailVerified: true, emailVerificationPending: false }
+    const account = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { emailVerificationPending: true }
     });
 
-    if (activated.count > 0) {
-      // Awaited before the 200 for the reason `startSignupTrial` gives. A
-      // failure here must not fail the verification: the code is spent and
-      // the address is proved, so a retry could only be refused.
+    /*
+     * A signup waiting on this code is activated *before* the flag clears, so
+     * `create-checkout-session` keeps refusing the account for as long as the
+     * trial grant is still talking to Stripe. Clearing it first left a window
+     * in which a Checkout minted in another tab saw neither a pending account
+     * nor a trial, and finishing it would have billed beside the trial.
+     *
+     * The trial and list join run once per code, which the claim above makes
+     * single-use. Two codes for one account can only both be live across a
+     * resend, which waits a minute after the last code; and should two
+     * activations ever overlap, the second grant finds the first's trial, a
+     * trial with no card never bills, and the list join is idempotent.
+     *
+     * A failure in the activation must not fail the verification: the code is
+     * spent and the address is proved, so a retry could only be refused. If
+     * the process dies before the flag clears, the account stays pending and
+     * simply asks for a new code, which activates it again.
+     *
+     * An account from before verification was required has nothing pending
+     * and is simply marked verified.
+     */
+    if (account?.emailVerificationPending) {
       try {
+        // Awaited before the 200 for the reason `startSignupTrial` gives.
         await activateVerifiedSignup(userId);
       } catch (error) {
         console.error(`Signup activation failed after verification for user ${userId}:`, error);
       }
-    } else {
-      await prisma.user.update({
-        where: { id: userId },
-        data: { emailVerified: true }
-      });
     }
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: { emailVerified: true, emailVerificationPending: false }
+    });
 
     res.json({ message: 'Email verified successfully' });
   } catch (error) {

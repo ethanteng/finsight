@@ -619,7 +619,7 @@ describe('RegisterForm', () => {
 
       render(<RegisterForm variant="trial" />);
       await screen.findByRole('region', { name: 'Your modeled retirement scenario' });
-      expect(screen.getByText(/We’ll email you a code to confirm your address first/)).toBeInTheDocument();
+      expect(screen.getByText(/If we need to confirm your address, we’ll email you a code first/)).toBeInTheDocument();
       fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Password1' } });
       fireEvent.click(screen.getByRole('button', { name: /Create account and unlock my plan/i }));
 
