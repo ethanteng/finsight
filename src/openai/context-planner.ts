@@ -11,7 +11,7 @@ import OpenAI from 'openai';
 import * as Sentry from '@sentry/node';
 import { UserTier } from '../data/types';
 import { getActiveModel } from './model-config';
-import { openAIGenerationParams } from './openai-generation-params';
+import { createChatCompletion, openAIGenerationParams } from './openai-generation-params';
 import {
   CONTEXT_PACK_IDS,
   allContextPacks,
@@ -514,7 +514,7 @@ export async function planContext(args: PlanContextArgs): Promise<ContextPlan> {
   const startedAt = Date.now();
   const model = getActiveModel('contextPlanner');
   try {
-    const response = await getClient().chat.completions.create({
+    const response = await createChatCompletion(getClient(), {
       model,
       ...openAIGenerationParams('contextPlanner', model),
       response_format: {

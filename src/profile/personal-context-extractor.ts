@@ -1,7 +1,7 @@
 import OpenAI from 'openai';
 import * as Sentry from '@sentry/node';
 import { getActiveModel } from '../openai/model-config';
-import { openAIGenerationParams } from '../openai/openai-generation-params';
+import { createChatCompletion, openAIGenerationParams } from '../openai/openai-generation-params';
 import {
   EMPLOYMENT_STATUSES,
   HOUSEHOLD_STATUSES,
@@ -88,7 +88,7 @@ export class PersonalContextExtractor {
     if (!conversation.question.trim()) return existing;
     const model = getActiveModel('profile');
     try {
-      const response = await openaiClient.chat.completions.create({
+      const response = await createChatCompletion(openaiClient, {
         model,
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },

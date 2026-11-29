@@ -7,12 +7,18 @@
  * - Unsupported assumptions
  */
 
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { GoogleGenerativeAI, GoogleGenerativeAIFetchError, type GenerationConfig } from '@google/generative-ai';
+import * as Sentry from '@sentry/node';
 import { AskLincResponse } from './structured-response';
 import { FinancialContextSnapshot } from './types';
 import { mergeAssetAllocation } from '../services/asset-class';
 import { MAX_UNMODELED_REASON_FACTS } from './canonical-facts';
-import { getActiveModel, getActiveNumericGenerationSetting } from './model-config';
+import {
+  OMIT_SETTING,
+  getActiveGenerationSetting,
+  getActiveModel,
+  getActiveNumericGenerationSetting,
+} from './model-config';
 import { cashFlowForecastFacts, withoutUnlinkedIncome } from './cash-flow-forecast-context';
 import {
   balanceBasisNote,
@@ -350,6 +356,82 @@ export function buildSnapshotSummaryForValidation(snapshot: FinancialContextSnap
 }
 
 /**
+ * Model and level pairs this process has seen rejected, left out of later
+ * reviews so a wrong pick costs one retry rather than one per answer.
+ */
+const rejectedThinkingLevels = new Set<string>();
+
+/** Forget remembered rejections. Intended for tests. */
+export function resetRejectedThinkingLevels(): void {
+  rejectedThinkingLevels.clear();
+}
+
+function isThinkingRejection(error: unknown): boolean {
+  return error instanceof GoogleGenerativeAIFetchError
+    && error.status === 400
+    && /thinking/i.test(error.message);
+}
+
+/**
+ * The review's generationConfig, or none. Until these settings existed the
+ * review ran on Gemini's own defaults with no generationConfig at all, so all
+ * ship as `off` and nothing is sent unless an admin asks for it.
+ *
+ * The thinking level goes out as `thinkingConfig.thinkingLevel`, in the
+ * lowercase Google's examples use. SDK 0.21 predates thinking and has no type
+ * for it, but passes generationConfig to the API as given.
+ */
+function reviewGenerationConfig(model: string): {
+  config: GenerationConfig;
+  thinkingLevel: string | null;
+} {
+  const temperature = getActiveNumericGenerationSetting('validation', 'temperature');
+  const maxOutputTokens = getActiveNumericGenerationSetting('validation', 'maxOutputTokens');
+  const level = getActiveGenerationSetting('validation', 'thinkingLevel');
+  const thinkingLevel = level === OMIT_SETTING || rejectedThinkingLevels.has(`${model}\u0000${level}`)
+    ? null
+    : level;
+  return {
+    config: {
+      ...(temperature === null ? {} : { temperature }),
+      ...(maxOutputTokens === null ? {} : { maxOutputTokens }),
+      ...(thinkingLevel === null ? {} : { thinkingConfig: { thinkingLevel } }),
+    } as GenerationConfig,
+    thinkingLevel,
+  };
+}
+
+/**
+ * Run one review, keeping a rejected thinking level from failing it. A failed
+ * review is reported as valid, so without the retry a level the model refuses
+ * would switch the second review off without anyone seeing it.
+ */
+async function generateReview(client: GoogleGenerativeAI, prompt: string): Promise<string> {
+  const modelId = getActiveModel('validation');
+  const { config, thinkingLevel } = reviewGenerationConfig(modelId);
+  const run = async (generationConfig: GenerationConfig) => {
+    const model = client.getGenerativeModel({
+      model: modelId,
+      ...(Object.keys(generationConfig).length === 0 ? {} : { generationConfig }),
+    });
+    const result = await model.generateContent(prompt);
+    return result.response.text().trim();
+  };
+
+  try {
+    return await run(config);
+  } catch (error) {
+    if (thinkingLevel === null || !isThinkingRejection(error)) throw error;
+    rejectedThinkingLevels.add(`${modelId}\u0000${thinkingLevel}`);
+    const message = `Gemini ${modelId} rejected thinking level ${thinkingLevel}; reviewing without it. Pick another level in the admin AI settings.`;
+    console.warn(message);
+    Sentry.captureMessage(message, 'warning');
+    const { thinkingConfig: _dropped, ...withoutThinking } = config as GenerationConfig & { thinkingConfig?: unknown };
+    return run(withoutThinking);
+  }
+}
+
+/**
  * Validate an Ask Linc response using Gemini.
  */
 export async function validateWithGemini(
@@ -362,21 +444,6 @@ export async function validateWithGemini(
 
   try {
     const client = getClient();
-    // Until these settings existed the review ran on Gemini's own defaults with
-    // no generationConfig at all, so both ship as `off` and nothing is sent
-    // unless an admin asks for it.
-    const temperature = getActiveNumericGenerationSetting('validation', 'temperature');
-    const maxOutputTokens = getActiveNumericGenerationSetting('validation', 'maxOutputTokens');
-    const generationConfig = {
-      ...(temperature === null ? {} : { temperature }),
-      ...(maxOutputTokens === null ? {} : { maxOutputTokens }),
-    };
-
-    const model = client.getGenerativeModel({
-      model: getActiveModel('validation'),
-      ...(Object.keys(generationConfig).length === 0 ? {} : { generationConfig }),
-    });
-
     const snapshotSummary = buildSnapshotSummaryForValidation(context.snapshot);
     console.log('Ask Linc: Gemini validation prompt includes snapshot summary, length:', snapshotSummary.length);
 
@@ -393,8 +460,7 @@ ${JSON.stringify(response, null, 2)}
 
 Respond with only the JSON object, no other text.`;
 
-    const result = await model.generateContent(prompt);
-    const text = result.response.text().trim();
+    const text = await generateReview(client, prompt);
 
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (jsonMatch) {

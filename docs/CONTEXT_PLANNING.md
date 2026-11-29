@@ -57,6 +57,8 @@ The optional packs are accounts, transactions, investments, monthly cash flow, c
 
 The `/admin` AI Settings tab contains **Models in use**, which configures the `contextPlanner` preflight slot and the Primary analysis slot used for both the tool audit and final answer.
 
+Each slot also carries the generation settings its provider accepts (`SLOT_GENERATION_SETTINGS` in `src/openai/model-config.ts`). The three OpenAI slots have a **Reasoning effort** (`reasoning_effort`, sent only to the reasoning models: the o-series and GPT-5 onward), and the Gemini second review has a **Thinking level** (`generationConfig.thinkingConfig.thinkingLevel`). Both ship as not sent, so a slot keeps its model's own default until an admin picks a level. Newer models default to reasoning more, which is what makes the setting matter: the preflight planner runs before every answer. Which levels a model accepts is model-dependent, so the panel offers every documented level and the call absorbs a wrong pick: it retries without the level, reports the rejection to Sentry once, and leaves that level out for that model until the process restarts (`createChatCompletion` in `src/openai/openai-generation-params.ts`; `generateReview` in `src/openai/response-validator.ts`). Without that, a level the fallback model rejects would fail every answer that reaches it, and one Gemini rejects would quietly turn the second review off, since a failed review counts as passed.
+
 The Production tab's **Answer quality** report deliberately has no synthetic score. It separately reports:
 
 - clean, corrected, and failed delivery outcomes;

@@ -2,7 +2,7 @@ import OpenAI from 'openai';
 import * as Sentry from '@sentry/node';
 import { ASK_LINC_RESPONSE_JSON_SCHEMA } from './structured-response';
 import { getActiveModel } from './model-config';
-import { openAIGenerationParams } from './openai-generation-params';
+import { createChatCompletion, openAIGenerationParams } from './openai-generation-params';
 
 let client: OpenAI | null = null;
 
@@ -25,7 +25,7 @@ export async function askOpenAIWithPreparedPrompt(
   } = {}
 ): Promise<string> {
   const model = getActiveModel('fallback');
-  const response = await getClient().chat.completions.create({
+  const response = await createChatCompletion(getClient(), {
     model,
     ...openAIGenerationParams('fallback', model),
     response_format: {

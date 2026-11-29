@@ -151,6 +151,42 @@ describe('generation settings', () => {
     });
   });
 
+  describe('reasoning effort and thinking level', () => {
+    it('ships off, so no slot changes until an admin picks a level', () => {
+      for (const slot of ['fallback', 'profile', 'contextPlanner'] as const) {
+        expect(openAIGenerationParams(slot, 'gpt-6.2-sol')).not.toHaveProperty('reasoning_effort');
+      }
+      expect(getActiveGenerationSetting('validation', 'thinkingLevel')).toBe(OMIT_SETTING);
+    });
+
+    it('sends a chosen effort to a reasoning model, including levels newer than the SDK types', () => {
+      setActiveGenerationSettings({ profile: { reasoningEffort: 'none' }, fallback: { reasoningEffort: 'xhigh' } });
+      expect(openAIGenerationParams('profile', 'gpt-6-luna')).toEqual({ reasoning_effort: 'none' });
+      expect(openAIGenerationParams('fallback', 'gpt-6.2-astra')).toMatchObject({ reasoning_effort: 'xhigh' });
+    });
+
+    it('does not send effort to a model that does not reason', () => {
+      setActiveGenerationSettings({ contextPlanner: { reasoningEffort: 'low' } });
+      expect(openAIGenerationParams('contextPlanner', 'gpt-4o')).not.toHaveProperty('reasoning_effort');
+    });
+
+    it('drops a stored level the setting does not offer', () => {
+      setActiveGenerationSettings({ profile: { reasoningEffort: 'turbo' }, validation: { thinkingLevel: 'max' } });
+      expect(getActiveGenerationSetting('profile', 'reasoningEffort')).toBe(OMIT_SETTING);
+      expect(getActiveGenerationSetting('validation', 'thinkingLevel')).toBe(OMIT_SETTING);
+    });
+
+    it('reports the wire form to the panel', () => {
+      const setting = (slotId: string, settingId: string) =>
+        getActiveGenerationSettings().find(entry => entry.slotId === slotId)!.settings
+          .find(entry => entry.id === settingId)!;
+      setActiveModelOverrides({ contextPlanner: 'gpt-6.2-sol', profile: 'gpt-4o' });
+      expect(setting('contextPlanner', 'reasoningEffort')).toMatchObject({ wireParameter: 'reasoning_effort' });
+      expect(setting('profile', 'reasoningEffort')).toMatchObject({ droppedByModel: true });
+      expect(setting('validation', 'thinkingLevel')).toMatchObject({ wireParameter: 'thinkingConfig.thinkingLevel' });
+    });
+  });
+
   describe('omission', () => {
     it('drops a parameter set to off rather than sending a default', () => {
       setActiveGenerationSettings({ contextPlanner: { temperature: OMIT_SETTING, maxOutputTokens: OMIT_SETTING } });
@@ -191,16 +227,19 @@ describe('generation settings', () => {
     });
 
     it('rejects a setting a slot does not expose', () => {
-      // Effort has no meaning for an OpenAI call, so it has no call site to reach.
+      // Claude's effort has no meaning for an OpenAI call, so it has no call
+      // site to reach; OpenAI's own reasoning effort is a separate setting.
       expect(generationSettingsForSlot('profile').map(s => s.id)).toEqual([
         'temperature',
         'maxOutputTokens',
+        'reasoningEffort',
       ]);
       expect(() => getActiveGenerationSetting('profile', 'effort')).toThrow();
+      expect(() => getActiveGenerationSetting('analysis', 'reasoningEffort')).toThrow();
     });
 
     it('recognises exactly the shipped setting ids', () => {
-      for (const id of ['thinking', 'effort', 'maxOutputTokens', 'temperature']) {
+      for (const id of ['thinking', 'effort', 'maxOutputTokens', 'temperature', 'reasoningEffort', 'thinkingLevel']) {
         expect(isGenerationSettingId(id)).toBe(true);
       }
       expect(isGenerationSettingId('top_p')).toBe(false);

@@ -136,7 +136,13 @@ const SLOT_BY_ID = new Map<string, ModelSlotMeta>(MODEL_SLOTS.map(slot => [slot.
  * means something to Claude, and the three OpenAI calls each start from a
  * different temperature.
  */
-export type GenerationSettingId = 'thinking' | 'effort' | 'maxOutputTokens' | 'temperature';
+export type GenerationSettingId =
+  | 'thinking'
+  | 'effort'
+  | 'maxOutputTokens'
+  | 'temperature'
+  | 'reasoningEffort'
+  | 'thinkingLevel';
 
 /**
  * The value that leaves a parameter out of the request entirely, handing the
@@ -242,6 +248,46 @@ function temperatureSetting(shippedDefault: string, description: string): Genera
   };
 }
 
+/**
+ * Which levels a model accepts varies by model and is not published in a form
+ * the application can read, so every level the provider documents is offered
+ * and a rejected one is handled at the call: dropped, the call retried without
+ * it, and the rejection reported to Sentry. Off by default, so a slot keeps the
+ * model's own default until an admin asks for something else.
+ */
+const LEVEL_REJECTION_NOTE =
+  ' Each model accepts only some levels; one it rejects is dropped, the call is retried without it, and the rejection is reported to Sentry.';
+
+/**
+ * OpenAI's `reasoning_effort`. Newer models default to `medium`, which is slow
+ * for the small structured calls; this is how an admin moving a slot to one of
+ * them keeps the call as fast as the model it replaced.
+ */
+function reasoningEffortSetting(description: string): GenerationSettingMeta {
+  return {
+    id: 'reasoningEffort',
+    label: 'Reasoning effort',
+    description: description + ' Not sent to models that do not reason, such as gpt-4o.' + LEVEL_REJECTION_NOTE,
+    kind: 'enum',
+    options: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+    omittable: true,
+    shippedDefault: OMIT_SETTING,
+  };
+}
+
+/** Gemini's thinking level, the counterpart of OpenAI's reasoning effort. */
+function thinkingLevelSetting(description: string): GenerationSettingMeta {
+  return {
+    id: 'thinkingLevel',
+    label: 'Thinking level',
+    description: description + LEVEL_REJECTION_NOTE,
+    kind: 'enum',
+    options: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+    omittable: true,
+    shippedDefault: OMIT_SETTING,
+  };
+}
+
 /** The settings each slot exposes, in the order the panel should show them. */
 export const SLOT_GENERATION_SETTINGS: Record<ModelSlotId, GenerationSettingMeta[]> = {
   analysis: [
@@ -271,6 +317,9 @@ export const SLOT_GENERATION_SETTINGS: Record<ModelSlotId, GenerationSettingMeta
         'Ceiling on a single answer from the fallback provider. Truncation is reported to Sentry when it happens.'
         + OPENAI_CEILING_NOTE,
     }),
+    reasoningEffortSetting(
+      'How much the fallback model reasons before writing the answer. It runs only when the primary provider fails, so quality matters more than speed.'
+    ),
   ],
   validation: [
     temperatureSetting(
@@ -283,6 +332,9 @@ export const SLOT_GENERATION_SETTINGS: Record<ModelSlotId, GenerationSettingMeta
       description:
         'Ceiling on the review. The review is a short JSON verdict, so this is only worth setting to bound a runaway response.',
     }),
+    thinkingLevelSetting(
+      'How much Gemini thinks before reviewing. Higher levels may catch more and take longer; the user waits on the review.'
+    ),
   ],
   profile: [
     temperatureSetting(
@@ -298,6 +350,9 @@ export const SLOT_GENERATION_SETTINGS: Record<ModelSlotId, GenerationSettingMeta
         'Ceiling on the small structured personal-context patch. The application rejects malformed '
         + 'or incomplete output instead of storing it.' + OPENAI_CEILING_NOTE,
     }),
+    reasoningEffortSetting(
+      'How much the model reasons before extracting details. This is a small, frequent task, so the lowest level the model accepts is usually right.'
+    ),
   ],
   calculatorNarrative: [
     // Off by default. This slot restates figures the engine already computed
@@ -328,11 +383,23 @@ export const SLOT_GENERATION_SETTINGS: Record<ModelSlotId, GenerationSettingMeta
         'Ceiling on the structured context plan. The response is a small fixed JSON object.'
         + OPENAI_CEILING_NOTE,
     }),
+    reasoningEffortSetting(
+      'How much the planner reasons before choosing context. It runs before every answer, so each level up adds to how long every question waits.'
+    ),
   ],
 };
 
+const GENERATION_SETTING_IDS: readonly GenerationSettingId[] = [
+  'thinking',
+  'effort',
+  'maxOutputTokens',
+  'temperature',
+  'reasoningEffort',
+  'thinkingLevel',
+];
+
 export function isGenerationSettingId(value: string): value is GenerationSettingId {
-  return value === 'thinking' || value === 'effort' || value === 'maxOutputTokens' || value === 'temperature';
+  return (GENERATION_SETTING_IDS as readonly string[]).includes(value);
 }
 
 /** The settings this slot exposes, or an empty list for a slot with none. */
@@ -424,11 +491,14 @@ function bareOpenAIModelId(model: string): string {
 export function openAIWireParameters(model: string): {
   maxOutputTokensParameter: 'max_tokens' | 'max_completion_tokens';
   acceptsTemperature: boolean;
+  /** The reasoning models are the same family; earlier models reject the parameter. */
+  acceptsReasoningEffort: boolean;
 } {
-  const renamedCeiling = /^(?:o\d|gpt-(?:[5-9]|\d{2,}))/.test(bareOpenAIModelId(model));
+  const reasoningFamily = /^(?:o\d|gpt-(?:[5-9]|\d{2,}))/.test(bareOpenAIModelId(model));
   return {
-    maxOutputTokensParameter: renamedCeiling ? 'max_completion_tokens' : 'max_tokens',
-    acceptsTemperature: !renamedCeiling,
+    maxOutputTokensParameter: reasoningFamily ? 'max_completion_tokens' : 'max_tokens',
+    acceptsTemperature: !reasoningFamily,
+    acceptsReasoningEffort: reasoningFamily,
   };
 }
 
@@ -587,11 +657,17 @@ function wireShapeForSetting(
   slot: ModelSlotMeta,
   settingId: GenerationSettingId,
 ): { wireParameter?: string; droppedByModel?: boolean } {
+  if (slot.provider === 'google' && settingId === 'thinkingLevel') {
+    return { wireParameter: 'thinkingConfig.thinkingLevel' };
+  }
   if (slot.provider !== 'openai') return {};
   const wire = openAIWireParameters(getActiveModel(slot.id));
   if (settingId === 'maxOutputTokens') return { wireParameter: wire.maxOutputTokensParameter };
   if (settingId === 'temperature') {
     return wire.acceptsTemperature ? { wireParameter: 'temperature' } : { droppedByModel: true };
+  }
+  if (settingId === 'reasoningEffort') {
+    return wire.acceptsReasoningEffort ? { wireParameter: 'reasoning_effort' } : { droppedByModel: true };
   }
   return {};
 }
