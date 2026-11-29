@@ -12,6 +12,7 @@ import { resetPlaidLinkInitialization } from '../../components/PlaidLinkButton';
 import { syncStoredUserTimeZoneFromAuthUser } from '../../lib/browser-time-zone';
 import { groupTurnsIntoDecisions } from '../../lib/decision-threads';
 import { takePendingFirstDecision } from '../../lib/pending-first-decision';
+import { VERIFY_EMAIL_SEND_PATH } from '../../lib/email-verification';
 import { loginUrlForCurrentPage } from '../../lib/post-login-redirect';
 import { markInternalAnalyticsBrowser } from '../../lib/internal-analytics';
 import { relativeTurnTime } from '../../lib/relative-time';
@@ -191,6 +192,12 @@ export default function AppPageClient() {
         const data = await res.json();
         // An operator's browser leaves itself out of analytics.
         if (data.operator === true) markInternalAnalyticsBrowser();
+        // A signup that has not entered its code yet. The session is valid,
+        // but every request the workspace makes would be refused.
+        if (data.emailVerificationPending === true) {
+          router.replace(VERIFY_EMAIL_SEND_PATH);
+          return;
+        }
         setIsAuthenticated(true);
         setUserEmail(data.user.email);
         syncStoredUserTimeZoneFromAuthUser(data.user);

@@ -19,7 +19,17 @@ interface AuthenticateOptions {
   // lapses: a locked-out user cannot pay to come back if every authenticated
   // route rejects them first.
   allowLapsedSubscription?: boolean;
+  // The verification endpoints themselves, and the few an account must reach
+  // before it is verified. Everything else refuses an unverified address.
+  allowUnverifiedEmail?: boolean;
 }
+
+/**
+ * The refusal an unverified account gets from every route that does not opt
+ * out. 403 rather than 401: the session is valid, and the pages that send a
+ * 401 to sign-in would loop an unverified visitor through it forever.
+ */
+export const EMAIL_NOT_VERIFIED_CODE = 'EMAIL_NOT_VERIFIED';
 
 export async function authenticateUser(
   req: AuthenticatedRequest,
@@ -27,6 +37,36 @@ export async function authenticateUser(
   next: NextFunction
 ): Promise<void> {
   await authenticate(req, res, next, {});
+}
+
+/**
+ * The three verification-code endpoints: an unverified account, and one whose
+ * subscription has lapsed as well. A paid signup that never entered its code
+ * and was then canceled would otherwise be refused the code (lapsed) and
+ * refused a renewal (unverified), with no way to fix either.
+ */
+export async function authenticateForEmailVerification(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  await authenticate(req, res, next, { allowUnverifiedEmail: true, allowLapsedSubscription: true });
+}
+
+/**
+ * Authenticate an account whether or not its address is verified.
+ *
+ * Mount this only where an unverified account has to get through: reading its
+ * own profile, sending and checking the code, signing out, and attaching a
+ * calculator run at sign-in (which writes the run; the account still has to
+ * verify to open it).
+ */
+export async function authenticateUserAllowUnverifiedEmail(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  await authenticate(req, res, next, { allowUnverifiedEmail: true });
 }
 
 async function authenticate(
@@ -83,6 +123,19 @@ async function authenticate(
       return;
     }
 
+    // Every signup proves its address by code (or by an emailed calculator
+    // link) before the workspace opens. This is what makes that step required
+    // rather than a page a visitor can navigate past. Keyed on the pending
+    // flag, not on `emailVerified`: accounts from before the step was required
+    // never had to verify and are left as they were.
+    if (user.emailVerificationPending && !options.allowUnverifiedEmail) {
+      res.status(403).json({
+        error: 'Verify your email address to continue.',
+        code: EMAIL_NOT_VERIFIED_CODE,
+      });
+      return;
+    }
+
     // Attach user to request
     req.user = {
       id: payload.userId,
@@ -125,7 +178,10 @@ export async function requireAuthAllowLapsedSubscription(
   next: NextFunction
 ): Promise<void> {
   console.log('🔒 requireAuthAllowLapsedSubscription called');
-  await authenticate(req, res, next, { allowLapsedSubscription: true });
+  // Billing stays reachable for an unverified address too, for the same reason
+  // it stays reachable for a lapsed one: managing what you pay for must never
+  // sit behind another step.
+  await authenticate(req, res, next, { allowLapsedSubscription: true, allowUnverifiedEmail: true });
 }
 
 export function optionalAuth(
@@ -178,11 +234,11 @@ export function optionalAuth(
   next();
 } 
 
-export function adminAuth(
+export async function adminAuth(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
-): void {
+): Promise<void> {
   // First, ensure user is authenticated
   if (!req.user) {
     res.status(401).json({ error: 'Authentication required for admin access' });
@@ -203,6 +259,36 @@ export function adminAuth(
   if (!allowedAdminEmails.includes(userEmail)) {
     console.warn(`Admin access denied for email: ${req.user.email}`);
     res.status(403).json({ error: 'Admin access denied' });
+    return;
+  }
+
+  /*
+   * An allowed address is not enough on its own. The admin routes trust the
+   * email the global `optionalAuth` copied out of the JWT, so an operator
+   * address that has no account yet could be registered by anyone and used
+   * at once. Read the account: it must exist, be active, and have proved its
+   * address — a registration under an operator address stays pending until
+   * the code mailed to that address is entered, which only the operator can do.
+   */
+  try {
+    const account = await getPrismaClient().user.findUnique({
+      where: { id: req.user.id },
+      select: { email: true, isActive: true, emailVerificationPending: true }
+    });
+    if (!account || !account.isActive || account.email.toLowerCase() !== userEmail) {
+      res.status(401).json({ error: 'User not found or account deactivated' });
+      return;
+    }
+    if (account.emailVerificationPending) {
+      res.status(403).json({
+        error: 'Verify your email address to continue.',
+        code: EMAIL_NOT_VERIFIED_CODE,
+      });
+      return;
+    }
+  } catch (error) {
+    console.error('Admin authentication error:', error);
+    res.status(500).json({ error: 'Authentication error' });
     return;
   }
 

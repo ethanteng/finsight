@@ -546,6 +546,7 @@ describe('RegisterForm', () => {
             json: async () => ({
               token: 'trial-token',
               user: { email: 'reader@example.com', emailVerified: true },
+              firstDecisionPending: true,
             }),
           };
         }
@@ -586,11 +587,12 @@ describe('RegisterForm', () => {
 
     /*
      * A token the calculator page was handed proves nothing about the inbox,
-     * so the server records the address as unverified — but it still resolved
-     * the lead and sent no code, and says so. Nothing should stand between
-     * the password and the plan the calculator sent them here to unlock.
+     * so that signup enters a code like any other. The run is still written as
+     * its first decision and opens once the code is in. Only the server's
+     * `emailVerified` opens the workspace here: an older backend that still
+     * reports `firstDecisionPending` for this case does not skip the code.
      */
-    it('opens the workspace for a calculator handoff the server accepted', async () => {
+    it('sends a run the calculator page handed over through the code', async () => {
       const token = 'd'.repeat(48);
       searchParams = new URLSearchParams(`source=${RETIREMENT_SIGNUP_SOURCE}`);
       handOverRetirementRef(token);
@@ -601,6 +603,7 @@ describe('RegisterForm', () => {
             json: async () => ({
               token: 'trial-token',
               user: { email: 'reader@example.com', emailVerified: false },
+              emailVerificationPending: true,
               firstDecisionPending: true,
             }),
           };
@@ -616,13 +619,14 @@ describe('RegisterForm', () => {
 
       render(<RegisterForm variant="trial" />);
       await screen.findByRole('region', { name: 'Your modeled retirement scenario' });
+      expect(screen.getByText(/If we need to confirm your address, we’ll email you a code first/)).toBeInTheDocument();
       fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Password1' } });
       fireEvent.click(screen.getByRole('button', { name: /Create account and unlock my plan/i }));
 
-      await waitFor(() => expect(push).toHaveBeenCalledWith('/app'));
-      expect(push).not.toHaveBeenCalledWith('/verify-email?signup_flow=free_trial');
-      expect(pushTrialSignupCompleted).toHaveBeenCalledWith('calculator_handoff');
-      expect(sessionStorage.getItem(PENDING_FIRST_DECISION_STORAGE_KEY)).not.toBeNull();
+      await waitFor(() => expect(push).toHaveBeenCalledWith('/verify-email?signup_flow=free_trial'));
+      expect(push).not.toHaveBeenCalledWith('/app');
+      expect(pushTrialSignupCompleted).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem(PENDING_FIRST_DECISION_STORAGE_KEY)).toBeNull();
     });
 
     /*
@@ -810,9 +814,8 @@ describe('RegisterForm', () => {
         ([url]) => String(url).includes('/auth/register'),
       );
       expect(JSON.parse(registerCall![1].body as string).calculatorRef).toBe(token);
-      // This page opens the workspace on `firstDecisionPending`, and says so,
-      // so the server may skip the code for it.
-      expect(JSON.parse(registerCall![1].body as string).acceptsFirstDecisionHandoff).toBe(true);
+      // Nothing in the body asks to skip the code; the server would ignore it.
+      expect(JSON.parse(registerCall![1].body as string).acceptsFirstDecisionHandoff).toBeUndefined();
       unmount();
     });
 

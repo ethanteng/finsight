@@ -2,6 +2,16 @@ import express from 'express';
 import request from 'supertest';
 import aiPerformanceRoutes from '../../routes/ai-performance';
 
+// The admin check reads the account behind the address; this one is a
+// verified operator.
+jest.mock('../../prisma-client', () => ({
+  getPrismaClient: () => ({
+    user: {
+      findUnique: async () => ({ email: 'admin@example.com', isActive: true, emailVerificationPending: false }),
+    },
+  }),
+}));
+
 describe('AI performance route', () => {
   const originalAdminEmails = process.env.ADMIN_EMAILS;
 

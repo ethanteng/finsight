@@ -3,7 +3,6 @@ import VerifyEmailForm from '@/components/VerifyEmailForm';
 import {
   pushTrialVerifyError,
   pushTrialSignupCompleted,
-  pushTrialVerifySkipped,
   pushTrialVerifySubmit,
   pushTrialVerifySuccess,
   pushTrialVerifyViewed,
@@ -14,16 +13,16 @@ import {
 } from '@/lib/trial-signup-flow';
 
 const push = jest.fn();
+const replace = jest.fn();
 let searchParams = new URLSearchParams();
 
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push }),
+  useRouter: () => ({ push, replace }),
   useSearchParams: () => searchParams,
 }));
 jest.mock('@/lib/dataLayer', () => ({
   pushTrialVerifyError: jest.fn(),
   pushTrialSignupCompleted: jest.fn(),
-  pushTrialVerifySkipped: jest.fn(),
   pushTrialVerifySubmit: jest.fn(),
   pushTrialVerifySuccess: jest.fn(),
   pushTrialVerifyViewed: jest.fn(),
@@ -33,7 +32,14 @@ const mockPushTrialVerifyError = jest.mocked(pushTrialVerifyError);
 const mockPushTrialVerifySubmit = jest.mocked(pushTrialVerifySubmit);
 const mockPushTrialVerifySuccess = jest.mocked(pushTrialVerifySuccess);
 const mockPushTrialVerifyViewed = jest.mocked(pushTrialVerifyViewed);
-const mockPushTrialVerifySkipped = jest.mocked(pushTrialVerifySkipped);
+
+/** Answers `GET /auth/profile` with this account and every other call with ok. */
+function profileFetch(user: Record<string, unknown>) {
+  return jest.fn((input: RequestInfo | URL) => Promise.resolve({
+    ok: true,
+    json: async () => (String(input).includes('/auth/profile') ? { user } : { success: true }),
+  })) as jest.Mock;
+}
 
 function enterCode(code = '123456') {
   fireEvent.change(screen.getByLabelText('Verification Code'), { target: { value: code } });
@@ -56,7 +62,7 @@ describe('VerifyEmailForm', () => {
     render(<VerifyEmailForm />);
 
     expect(mockPushTrialVerifyViewed).not.toHaveBeenCalled();
-    expect(screen.getByRole('link', { name: 'Skip for now' })).toHaveAttribute('href', '/app');
+    expect(screen.queryByRole('link', { name: 'Skip for now' })).toBeNull();
     expect(screen.getByRole('button', { name: /Verify email/i })).toHaveAttribute(
       'data-cs-override-id',
       'form-submit-verify-email',
@@ -76,7 +82,7 @@ describe('VerifyEmailForm', () => {
     await waitFor(() => expect(mockPushTrialVerifyViewed).toHaveBeenCalledTimes(1));
     rerender(<VerifyEmailForm />);
     expect(mockPushTrialVerifyViewed).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('link', { name: 'Skip for now' })).toHaveAttribute('href', '/app');
+    expect(screen.queryByRole('link', { name: 'Skip for now' })).toBeNull();
 
     enterCode();
 
@@ -123,37 +129,76 @@ describe('VerifyEmailForm', () => {
   });
 
   /*
-   * Skipping reaches the workspace just as verifying does. It used to land on
-   * /login, where trial_login_success reported the completion; without an event
-   * of its own the funnel would now lose everyone who took this door.
+   * The code is required for every new signup: the API refuses the session
+   * until it is entered, so the page offers no way past it, and says which
+   * address the code went to so a typo is caught before anyone waits.
    */
-  it('reports a skipped verification as a trial completion', async () => {
+  it('offers no way past the code to a new signup, and names the address it went to', async () => {
     searchParams = new URLSearchParams('signup_flow=free_trial');
     beginFreeTrialSignupFlow();
     localStorage.setItem('auth_token', 'registration-token');
-    global.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    global.fetch = profileFetch({ email: 'new@example.com', emailVerified: false, emailVerificationPending: true });
 
     render(<VerifyEmailForm />);
-    await waitFor(() => expect(mockPushTrialVerifyViewed).toHaveBeenCalledTimes(1));
 
-    const skip = screen.getByRole('link', { name: 'Skip for now' });
-    expect(skip).toHaveAttribute('href', '/app');
-    fireEvent.click(skip);
-
-    expect(mockPushTrialVerifySkipped).toHaveBeenCalledTimes(1);
-    expect(pushTrialSignupCompleted).toHaveBeenCalledWith('verification_skipped');
-    fireEvent.click(skip);
-    expect(pushTrialSignupCompleted).toHaveBeenCalledTimes(1);
-    expect(mockPushTrialVerifySuccess).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem(TRIAL_SIGNUP_FLOW_STORAGE_KEY)).toBeNull();
+    await waitFor(() => expect(screen.getByText(/we sent to new@example\.com/)).toBeInTheDocument());
+    expect(screen.queryByRole('link', { name: 'Skip for now' })).toBeNull();
+    expect(push).not.toHaveBeenCalled();
   });
 
-  it('does not report a skip outside the free-trial funnel', () => {
+  // Accounts from before the code was required are left as they were.
+  it('still lets an account from before the code was required skip it', async () => {
+    localStorage.setItem('auth_token', 'old-token');
+    global.fetch = profileFetch({ email: 'old@example.com', emailVerified: false, emailVerificationPending: false });
+
     render(<VerifyEmailForm />);
 
-    fireEvent.click(screen.getByRole('link', { name: 'Skip for now' }));
+    const skip = await screen.findByRole('link', { name: 'Skip for now' });
+    expect(skip).toHaveAttribute('href', '/app');
+    fireEvent.click(skip);
+    expect(pushTrialSignupCompleted).not.toHaveBeenCalled();
+  });
 
-    expect(mockPushTrialVerifySkipped).not.toHaveBeenCalled();
+  it('signs out of a session registered under the wrong address', async () => {
+    localStorage.setItem('auth_token', 'registration-token');
+    global.fetch = profileFetch({ email: 'typo@example.con', emailVerified: false, emailVerificationPending: true });
+
+    render(<VerifyEmailForm />);
+    fireEvent.click(screen.getByRole('button', { name: 'Wrong address? Sign out' }));
+
+    expect(localStorage.getItem('auth_token')).toBeNull();
+    expect(push).toHaveBeenCalledWith('/login');
+  });
+
+  /*
+   * Sent here from sign-in or a refused page, the registration code has
+   * usually expired. One fresh code, then the flag leaves the address so a
+   * reload does not mail another.
+   */
+  it('asks for one fresh code when sent here to verify, then drops the request from the URL', async () => {
+    searchParams = new URLSearchParams('send=1');
+    localStorage.setItem('auth_token', 'returning-token');
+    global.fetch = profileFetch({ email: 'new@example.com', emailVerified: false, emailVerificationPending: true });
+
+    const { rerender } = render(<VerifyEmailForm />);
+    rerender(<VerifyEmailForm />);
+
+    await waitFor(() => expect(screen.getByText('We sent a new code to your inbox.')).toBeInTheDocument());
+    const sends = (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).includes('/auth/resend-verification'));
+    expect(sends).toHaveLength(1);
+    expect(replace).toHaveBeenCalledWith('/verify-email');
+  });
+
+  it('does not mail a code on an ordinary visit', async () => {
+    localStorage.setItem('auth_token', 'registration-token');
+    global.fetch = profileFetch({ email: 'new@example.com', emailVerified: false, emailVerificationPending: true });
+
+    render(<VerifyEmailForm />);
+    await waitFor(() => expect(screen.getByText(/we sent to new@example\.com/)).toBeInTheDocument());
+
+    const sends = (global.fetch as jest.Mock).mock.calls.filter(([url]) => String(url).includes('verification'));
+    expect(sends).toHaveLength(0);
+    expect(replace).not.toHaveBeenCalled();
   });
 
   /*

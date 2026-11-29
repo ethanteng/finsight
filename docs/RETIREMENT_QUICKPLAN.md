@@ -368,34 +368,29 @@ straight to signup with the address prefilled ("Unlock deeper analysis").
 Submitting also sends a figure-free **"Your retirement plan is waiting in Ask
 Linc"** email whose link lands on the same signup page — what someone who leaves before
 choosing a password comes back to. The run becomes the first decision in the
-new account either way, and a password is the only thing left. See **Saving a
+new account either way; a password and, unless the visitor followed the
+emailed link, the verification code are what is left. See **Saving a
 run to an account** in `COAST_FIRE_EMAIL_CAPTURE.md` for the shared rules; the
 retirement-specific path is below.
 
-**Any resolved lead skips the verification code.** A code between the password
-and the answer is where the visitor leaves, and the calculators exist to get
-them in front of that answer in Ask Linc. When the signup page sends
-`acceptsFirstDecisionHandoff: true`, `/auth/register` creates no code row and
-sends no code mail, and reports `firstDecisionPending: true` so the client opens
-`/app` rather than `/verify-email`. A page that does not send it still gets a
-code for a disclosed lead (see the deploy note below).
+**Only the emailed link skips the verification code.** A lead token is
+forty-eight random characters. When the only place it ever went is an email to
+the lead's own address, presenting one *and* registering that address
+demonstrates control of the inbox — so such a signup is stored with
+`emailVerified: true`, mails no code, and opens `/app` on the first decision.
+The token handed back to the calculator page proves nothing about the inbox:
+anyone can type a stranger's address into a public calculator, and the lead's
+own address check cannot catch it, because the address matches by
+construction. So `POST /email-results` stamps `tokenDisclosedAt` on the row
+before it returns the token, and a signup with a stamped lead gets a code like
+any other: the API refuses it until the code is entered, and its trial and list
+join wait for the code too. The run is seeded either way. If the stamp cannot
+be written, no token is returned and the page asks the visitor to use the
+emailed link — there is no run to seed from the page.
 
-This is a choice about friction, not about proof, and the account records the
-difference. A lead token is forty-eight random characters. When the only place
-it ever went is an email to the lead's own address, presenting one *and*
-registering that address demonstrates control of the inbox — so such a signup
-is stored with `emailVerified: true`. The token handed back to the calculator
-page proves nothing about the inbox: anyone can type a stranger's address into
-a public calculator, and the lead's own address check cannot catch it, because
-the address matches by construction. So `POST /email-results` stamps
-`tokenDisclosedAt` on the row before it returns the token, and a signup with a
-stamped lead is stored with `emailVerified: false`. Nothing server-side gates
-on `emailVerified`, and the verify page has always offered "Skip for now", so
-the code was never what guarded the workspace. The owner of an address someone
-else registered can take the account back by resetting the password from their
-own inbox. If the stamp cannot be written, no token is returned and the page
-asks the visitor to use the emailed link — there is no run to seed from the
-page.
+Until November 2026 any resolved lead skipped the code when the page sent
+`acceptsFirstDecisionHandoff: true`; that field is now ignored. See
+`EMAIL_VERIFICATION.md`.
 
 Going straight there also means no `/signup-context` exchange: the page stores
 the run in sessionStorage next to the cookie, carrying the same token, so
@@ -437,15 +432,13 @@ applies to the verification-code skip alone:
 - *Backend first* was not, when the only skip was the emailed link's: the
   backend stopped mailing the code while the old page still sent every signup
   to `/verify-email`, where they waited for mail that never arrived. Nothing
-  errored; it simply looked like a broken email pipeline. The later skip for
-  the page's own handoff does not repeat that: the backend skips the code for
-  a disclosed lead only when the page sends `acceptsFirstDecisionHandoff`,
-  which an old page never does, so it still gets its code.
+  errored; it simply looked like a broken email pipeline. The emailed link is
+  now the only skip, and the backend reports `firstDecisionPending: true` only
+  for it, so a page of any age sends every other signup to its code.
 
 `VerifyEmailForm` bounces an already-verified session into the workspace, which
 covers someone landing there later — but that bounce lives in the *frontend*,
-so it could not rescue the original backend-first rollout. The opt-in is what
-does that now.
+so it could not rescue the original backend-first rollout.
 
 - `resolveCalculatorLead` runs **before** the account is created, on the
   server, from the token alone. The client sends a token, never a claim; the

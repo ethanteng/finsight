@@ -26,8 +26,11 @@ The terminal event includes one fixed `completion_method`:
 | --- | --- |
 | `email_link` | Registration server confirmed the calculator email-link signup is already verified. |
 | `verification_code` | Verification endpoint returned success. |
-| `verification_skipped` | Visitor chose Skip for now. This is **not** a verified email. |
 | `already_verified` | Profile endpoint confirmed a stale verification-page arrival is already verified; original method unknown. |
+
+`verification_skipped` (Skip for now) and `calculator_handoff` (a results-page run with no code) are
+retired: since November 2026 every new signup enters its code (see `EMAIL_VERIFICATION.md`). Reports
+still read them from the history recorded before then.
 
 The existing `trial_verify_viewed/submit/success/error/skipped` events remain diagnostic branches,
 not mandatory steps. Old `trial_login_*` events remain historical; they are not a new conversion.

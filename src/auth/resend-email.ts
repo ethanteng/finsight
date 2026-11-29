@@ -67,7 +67,7 @@ export async function sendEmailVerificationCode(
       </div>
 
       <div class="security-note">
-        <p><strong>Security note:</strong> If you did not create an account with Ask Linc, ignore this email and the account stays unverified. Signing up also subscribes the address to our email updates; every one of those carries an unsubscribe link, and using it removes the address for good.</p>
+        <p><strong>Security note:</strong> If you did not create an account with Ask Linc, ignore this email. Until this code is entered the account cannot be used, and this address is not added to our email updates.</p>
       </div>
     `;
 

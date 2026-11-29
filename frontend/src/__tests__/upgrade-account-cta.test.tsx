@@ -53,6 +53,13 @@ const adminTrial: StatusPayload = { status: 'trialing', tier: 'premium', accessL
 const paying: StatusPayload = { status: 'active', tier: 'premium', accessLevel: 'full', upgradeAction: null };
 
 const upgradeLink = () => screen.queryAllByRole('link', { name: /upgrade/i });
+/**
+ * The header's billing requests. It also reads the profile once, to send an
+ * account still waiting on its verification code to the code page; that is
+ * not a billing request and is not what these cases are about.
+ */
+const billingRequests = () => jest.mocked(global.fetch).mock.calls
+  .filter(([url]) => String(url).includes('/api/stripe/subscription-status'));
 
 beforeEach(() => {
   localStorage.setItem('auth_token', 'token');
@@ -145,7 +152,7 @@ describe('UpgradeAccountButton in the shared page header', () => {
 
     await waitFor(() => expect(upgradeLink()).toHaveLength(1));
     expect(upgradeLink()[0]).toHaveAttribute('href', '/billing?src=header');
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(billingRequests()).toHaveLength(0);
   });
 
   it('ignores a page-supplied action this build does not know', async () => {
@@ -163,7 +170,7 @@ describe('UpgradeAccountButton in the shared page header', () => {
     );
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Accounts & context' })).toBeInTheDocument());
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(billingRequests()).toHaveLength(0);
     expect(upgradeLink()).toHaveLength(0);
   });
 
@@ -182,7 +189,7 @@ describe('UpgradeAccountButton in the shared page header', () => {
     );
 
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Accounts & context' })).toBeInTheDocument());
-    expect(global.fetch).not.toHaveBeenCalled();
+    expect(billingRequests()).toHaveLength(0);
     expect(upgradeLink()).toHaveLength(0);
   });
 

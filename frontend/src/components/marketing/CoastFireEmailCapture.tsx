@@ -11,8 +11,9 @@
  *
  * - Already signed in: the run is attached to that account and `/app` opens.
  * - An address with an account: sign-in, which attaches the run.
- * - Anyone else: signup with the address prefilled, where a password is all
- *   that stands between them and the run as their first decision.
+ * - Anyone else: signup with the address prefilled, where a password and the
+ *   emailed verification code stand between them and the run as their first
+ *   decision.
  *
  * See `auth/routes` and `docs/COAST_FIRE_EMAIL_CAPTURE.md`.
  *
@@ -211,7 +212,8 @@ export function CoastFireEmailCapture({
           </p>
         ) : (
           <p>
-            Choose a password and your Coast FIRE plan opens as your first decision. We’ve also
+            Choose a password, enter the code we email you, and your Coast FIRE plan opens as
+            your first decision. We’ve also
             emailed <strong>{email.trim()}</strong> a link back, in case you finish later.
           </p>
         )}

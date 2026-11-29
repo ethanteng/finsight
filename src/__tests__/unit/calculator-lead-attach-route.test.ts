@@ -18,9 +18,8 @@ jest.mock('../../services/calculator-first-decision', () => ({
 }));
 
 let signedIn = true;
-jest.mock('../../auth/middleware', () => ({
-  ...jest.requireActual('../../auth/middleware'),
-  authenticateUser: (
+jest.mock('../../auth/middleware', () => {
+  const signIn = (
     req: { user?: unknown },
     res: { status: (code: number) => { json: (body: unknown) => void } },
     next: () => void,
@@ -31,8 +30,15 @@ jest.mock('../../auth/middleware', () => ({
     }
     req.user = { id: 'user-1', email: 'reader@example.com', tier: 'premium' };
     next();
-  },
-}));
+  };
+  return {
+    ...jest.requireActual('../../auth/middleware'),
+    authenticateUser: signIn,
+    // The route is open to an account still waiting on its code, because
+    // sign-in attaches the run before it knows where to send the visitor.
+    authenticateUserAllowUnverifiedEmail: signIn,
+  };
+});
 
 jest.mock('../../prisma-client', () => ({ getPrismaClient: () => ({}) }));
 

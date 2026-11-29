@@ -5,10 +5,13 @@ import request from 'supertest';
 /**
  * What a new account does to the marketing list.
  *
- * Registration used to do nothing here: every signup waited for the 3am sync
- * in `mailerlite-sync` before it existed on any list, which is too late for
- * anything meant to greet a new account. These cases pin the groups a signup
- * joins now, and the two it must not.
+ * A no-card account joins the trial group (and the group of the page it came
+ * from) as soon as its address is proved, rather than waiting for the 3am sync
+ * in `mailerlite-sync`. For most signups that proof is the verification code,
+ * so the join happens in `POST /auth/verify-email`, reading the origin
+ * registration recorded. Registration itself joins only when an emailed
+ * calculator link already proved the address. A signup that never verifies
+ * never reaches the list, which is the point: those were the spam signups.
  */
 
 const list = {
@@ -33,6 +36,25 @@ jest.mock('../../auth/resend-email', () => ({
   ...jest.requireActual('../../auth/resend-email'),
   sendEmailVerificationCode: jest.fn(async () => true),
 }));
+jest.mock('../../auth/middleware', () => ({
+  ...jest.requireActual('../../auth/middleware'),
+  authenticateUserAllowUnverifiedEmail: (
+    req: { user?: unknown },
+    _res: unknown,
+    next: () => void,
+  ) => {
+    req.user = { id: 'user-1', email: 'new@example.com', tier: 'premium' };
+    next();
+  },
+  authenticateForEmailVerification: (
+    req: { user?: unknown },
+    _res: unknown,
+    next: () => void,
+  ) => {
+    req.user = { id: 'user-1', email: 'new@example.com', tier: 'premium' };
+    next();
+  },
+}));
 
 const created = {
   id: 'user-1',
@@ -43,14 +65,38 @@ const created = {
   createdAt: new Date('2026-09-17T05:00:00.000Z'),
 };
 
+/** The account as `activateVerifiedSignup` reads it once the code is in. */
+let account: Record<string, unknown>;
+/** Whether verification finds the account still waiting on its code. */
+let pending = true;
+function noCardAccount(source = 'direct_or_unknown') {
+  return {
+    email: 'new@example.com',
+    tier: 'premium',
+    createdAt: created.createdAt,
+    subscriptionStatus: 'inactive',
+    acquisition: { source },
+    _count: { subscriptions: 0 },
+  };
+}
+
 const prisma = {
   user: {
-    findUnique: jest.fn(async () => null),
-    create: jest.fn(async () => created),
+    findUnique: jest.fn<Promise<unknown>, [{ select?: Record<string, unknown> }]>(async () => null),
+    create: jest.fn(async (args: { data: { emailVerified: boolean } }) => ({
+      ...created,
+      emailVerified: args.data.emailVerified,
+    })),
     update: jest.fn(async () => created),
+    updateMany: jest.fn(async () => ({ count: 1 })),
   },
   privacySettings: { create: jest.fn(async () => ({})) },
-  emailVerificationCode: { create: jest.fn(async () => ({})) },
+  emailVerificationCode: {
+    create: jest.fn(async () => ({})),
+    deleteMany: jest.fn(async () => ({ count: 0 })),
+    findFirst: jest.fn(async () => ({ id: 'code-1', used: false, expiresAt: new Date(Date.now() + 60_000) })),
+    updateMany: jest.fn(async () => ({ count: 1 })),
+  },
 };
 jest.mock('../../prisma-client', () => ({ getPrismaClient: () => prisma }));
 
@@ -78,6 +124,13 @@ function register(body: Record<string, unknown>) {
     .send({ email: 'new@example.com', password: 'Password1', ...body });
 }
 
+async function verifyAs(source?: string) {
+  if (source) account = noCardAccount(source);
+  const res = await request(buildApp()).post('/auth/verify-email').send({ code: '123456' });
+  await settle();
+  return res;
+}
+
 /** The single `groups` array the route asked MailerLite for. */
 function subscribedGroups(): string[] {
   const [params] = list.subscribe.mock.calls[0] as [{ groups: string[] }];
@@ -93,6 +146,13 @@ describe('registration and the marketing list', () => {
       previous.set(name, process.env[name]);
       process.env[name] = value;
     }
+    account = noCardAccount();
+    pending = true;
+    prisma.user.findUnique.mockImplementation(async (args) => {
+      if (args?.select?._count) return account;
+      if (args?.select?.emailVerificationPending) return { emailVerificationPending: pending };
+      return null;
+    });
   });
 
   afterEach(() => {
@@ -103,11 +163,18 @@ describe('registration and the marketing list', () => {
     previous.clear();
   });
 
-  it('puts a plain no-card signup in the trial group as the account is made', async () => {
-    const res = await register({});
+  it('keeps a signup off the list until its code is entered', async () => {
+    const res = await register({ signupOrigin: 'retirement_calculator' });
     await settle();
 
     expect(res.status).toBe(201);
+    expect(list.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('puts a plain no-card signup in the trial group when its code is entered', async () => {
+    const res = await verifyAs('direct_or_unknown');
+
+    expect(res.status).toBe(200);
     expect(list.subscribe).toHaveBeenCalledTimes(1);
     expect(subscribedGroups()).toEqual(['trial-group']);
     const [params] = list.subscribe.mock.calls[0] as [{ email: string; fields: Record<string, unknown> }];
@@ -117,23 +184,20 @@ describe('registration and the marketing list', () => {
     expect(params.fields).toEqual({ current_tier: 'premium', user_created_at: '2026-09-17' });
   });
 
-  it('adds the retirement group for a signup continuing from that calculator', async () => {
-    await register({ signupOrigin: 'retirement_calculator' });
-    await settle();
+  it('adds the retirement group for a signup that continued from that calculator', async () => {
+    await verifyAs('retirement_calculator');
 
     expect(subscribedGroups()).toEqual(['trial-group', 'retirement-group']);
   });
 
-  it('adds the Coast FIRE group for a signup continuing from that calculator', async () => {
-    await register({ signupOrigin: 'coast_fire_calculator' });
-    await settle();
+  it('adds the Coast FIRE group for a signup that continued from that calculator', async () => {
+    await verifyAs('coast_fire_calculator');
 
     expect(subscribedGroups()).toEqual(['trial-group', 'coast-fire-group']);
   });
 
-  it('adds the cash-flow group for a signup continuing from the forecast page', async () => {
-    await register({ signupOrigin: 'cash_flow_forecast' });
-    await settle();
+  it('adds the cash-flow group for a signup that continued from the forecast page', async () => {
+    await verifyAs('cash_flow_forecast');
 
     expect(subscribedGroups()).toEqual(['trial-group', 'cash-flow-group']);
   });
@@ -141,18 +205,20 @@ describe('registration and the marketing list', () => {
   /*
    * The page CTA carries no token — nothing was emailed — so the origin is the
    * only attribution that arrival has, and it arrives unverified in a request
-   * body. An allowlist keeps an unrecognized one from reaching MailerLite as a
-   * group name; it simply reads as "no calculator".
+   * body. Registration allowlists it before recording it; an unrecognized one
+   * is recorded as `direct_or_unknown` and reads as "no calculator" here.
    */
   it('falls back to the trial group alone for an origin it does not recognize', async () => {
-    await register({ signupOrigin: 'some_other_page' });
-    await settle();
+    await verifyAs('some_other_page');
 
     expect(subscribedGroups()).toEqual(['trial-group']);
   });
 
-  it('believes the lead it resolved over a conflicting claim in the body', async () => {
-    leads.resolve.mockResolvedValueOnce({ kind: 'coast-fire', lead: { email: 'new@example.com' } });
+  it('joins at registration when an emailed link proved the address, believing the lead over the body', async () => {
+    leads.resolve.mockResolvedValueOnce({
+      kind: 'coast-fire',
+      lead: { email: 'new@example.com', tokenDisclosed: false },
+    });
 
     await register({
       calculatorRef: 'd'.repeat(48),
@@ -170,25 +236,33 @@ describe('registration and the marketing list', () => {
   it('leaves a paid checkout signup to the nightly sync', async () => {
     await register({ stripeSessionId: 'cs_test_123', tier: 'premium' });
     await settle();
+    account = { ...noCardAccount(), subscriptionStatus: 'active', _count: { subscriptions: 1 } };
+    await verifyAs();
 
     expect(list.subscribe).not.toHaveBeenCalled();
   });
 
-  it('still registers the account when the list refuses the address', async () => {
+  it('joins nothing for an account that was not waiting on its code', async () => {
+    pending = false;
+
+    const res = await verifyAs('retirement_calculator');
+
+    expect(res.status).toBe(200);
+    expect(list.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('still verifies the account when the list refuses the address', async () => {
     list.subscribe.mockResolvedValueOnce('failed');
 
-    const res = await register({});
-    await settle();
+    const res = await verifyAs('direct_or_unknown');
 
-    expect(res.status).toBe(201);
-    expect(res.body.token).toBeTruthy();
+    expect(res.status).toBe(200);
   });
 
   it('skips a group whose id is not configured rather than sending an empty one', async () => {
     delete process.env.MAILER_LITE_TRIAL_GROUP_ID;
 
-    await register({ signupOrigin: 'retirement_calculator' });
-    await settle();
+    await verifyAs('retirement_calculator');
 
     expect(subscribedGroups()).toEqual(['retirement-group']);
   });
@@ -201,10 +275,9 @@ describe('registration and the marketing list', () => {
   it('does not call MailerLite at all when no group is configured', async () => {
     for (const name of Object.keys(GROUPS)) delete process.env[name];
 
-    const res = await register({ signupOrigin: 'retirement_calculator' });
-    await settle();
+    const res = await verifyAs('retirement_calculator');
 
-    expect(res.status).toBe(201);
+    expect(res.status).toBe(200);
     expect(list.subscribe).not.toHaveBeenCalled();
   });
 });

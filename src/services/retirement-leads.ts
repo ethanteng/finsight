@@ -40,13 +40,14 @@ export interface RetirementLeadRecord {
   /**
    * Whether this token has been handed to a browser as well as emailed.
    *
-   * Any resolved lead skips the verification code and seeds a first decision.
-   * `emailVerified` is the narrower question: a token that only ever left this
-   * system inside a message to the lead's own address demonstrates control of
-   * that inbox. Once the page that asked for the email has been given the
-   * token too, that stops being true — whoever typed the address received it —
-   * so a disclosed lead still seeds the run but records the address as
-   * unverified.
+   * Any resolved lead seeds a first decision. Only an undisclosed one proves
+   * the address: a token that only ever left this system inside a message to
+   * the lead's own address demonstrates control of that inbox, so that signup
+   * is stored verified and skips the code. Once the page that asked for the
+   * email has been given the token too, that stops being true — whoever typed
+   * the address received it — so a disclosed lead still seeds the run, but
+   * the signup enters the emailed code like any other before it can use the
+   * account (see `docs/EMAIL_VERIFICATION.md`).
    */
   tokenDisclosed: boolean;
 }

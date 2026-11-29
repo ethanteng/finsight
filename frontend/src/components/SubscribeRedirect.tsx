@@ -6,6 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import SiteFooter from './SiteFooter';
 import { pushBeginCheckout } from '@/lib/dataLayer';
 import { isStripeCheckoutUrl, replaceLocation } from '@/lib/external-navigation';
+import { EMAIL_NOT_VERIFIED_CODE, VERIFY_EMAIL_SEND_PATH } from '@/lib/email-verification';
 
 /**
  * The landing page for a "subscribe" link in an email campaign, and for the
@@ -127,6 +128,14 @@ function SubscribeRedirectInner() {
         const error = await response.json().catch(() => ({}));
         if (error?.code === 'ALREADY_SUBSCRIBED') {
           setAlreadySubscribed(true);
+          return;
+        }
+        // A signed-in signup that has not entered its code yet. Checkout waits
+        // for it (the code also starts the no-card trial, which a Checkout
+        // finished beside would bill against), so send it to the code page
+        // rather than showing a failure it cannot fix from here.
+        if (error?.code === EMAIL_NOT_VERIFIED_CODE) {
+          replaceLocation(VERIFY_EMAIL_SEND_PATH);
           return;
         }
         console.error('Failed to create checkout session:', error);

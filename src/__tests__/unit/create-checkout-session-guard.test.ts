@@ -47,6 +47,7 @@ jest.mock('../../prisma-client', () => ({
 }));
 
 jest.mock('../../auth/middleware', () => ({
+  EMAIL_NOT_VERIFIED_CODE: 'EMAIL_NOT_VERIFIED',
   requireAuth: (_req: any, _res: any, next: any) => next(),
   requireAuthAllowLapsedSubscription: (_req: any, _res: any, next: any) => next(),
 }));
@@ -129,6 +130,29 @@ describe('POST /api/stripe/create-checkout-session already-subscribed guard', ()
         skipTrial: false,
       }),
     );
+  });
+
+  /*
+   * A signup still waiting on its code has its no-card trial waiting with it.
+   * A Checkout finished after the code is entered would sit beside that trial
+   * and bill twice, so none is minted until the address is proved.
+   */
+  it('refuses checkout for an account still waiting on its verification code', async () => {
+    findUniqueUser.mockResolvedValue({
+      id: 'user_1',
+      email: 'member@example.com',
+      stripeCustomerId: null,
+      emailVerificationPending: true,
+    });
+    findFirstSubscription.mockResolvedValue(null);
+
+    const response = await request(buildApp('user_1'))
+      .post('/api/stripe/create-checkout-session')
+      .send(checkoutBody);
+
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe('EMAIL_NOT_VERIFIED');
+    expect(createCheckoutSession).not.toHaveBeenCalled();
   });
 
   it('does not apply the guard to an anonymous marketing checkout', async () => {

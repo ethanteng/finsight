@@ -237,6 +237,55 @@ describe('LoginForm', () => {
    * and the workspace opens on it — the answer is seen in Ask Linc, never on
    * the calculator page.
    */
+  /*
+   * A signup that never entered its code. Signing in does not get it past the
+   * code: the workspace would refuse every request, so it goes to the code
+   * page, which mails a fresh one. A deep link waits until the code is in.
+   */
+  it('sends an account still waiting on its code to the code page, not the workspace', async () => {
+    searchParams = new URLSearchParams('returnTo=%2Ffinances');
+    global.fetch = jest.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ token: 'secure-token', user: {}, emailVerificationPending: true }),
+      })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'trialing', accessLevel: 'full' }) });
+
+    render(<LoginForm />);
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'new@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'correct-password' } });
+    fireEvent.click(screen.getByRole('button', { name: /Sign in to your workspace/i }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/verify-email?send=1'));
+    expect(push).not.toHaveBeenCalledWith('/app');
+    expect(push).not.toHaveBeenCalledWith('/finances');
+    expect(localStorage.getItem('auth_token')).toBe('secure-token');
+  });
+
+  /*
+   * Lapsed and unverified at once: a paid signup that never entered its code
+   * and was then canceled. Offering the renewal first would dead-end — checkout
+   * waits for the code — so the code page comes first, and the workspace's own
+   * subscription check sends the account back here to renew once it is in.
+   */
+  it('sends a lapsed account still waiting on its code to the code page, not the renewal', async () => {
+    global.fetch = jest.fn(async (url: RequestInfo | URL) => {
+      if (String(url).includes('/auth/login')) {
+        return { ok: true, json: async () => ({ token: 'secure-token', user: {}, emailVerificationPending: true }) };
+      }
+      return { ok: true, json: async () => ({ status: 'canceled', accessLevel: 'none' }) };
+    }) as unknown as typeof fetch;
+
+    render(<LoginForm />);
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'new@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'correct-password' } });
+    fireEvent.click(screen.getByRole('button', { name: /Sign in to your workspace/i }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/verify-email?send=1'));
+    expect(localStorage.getItem('auth_token')).toBe('secure-token');
+    expect(jest.mocked(global.fetch).mock.calls.some(([url]) => String(url).includes('/api/stripe/subscription-status'))).toBe(false);
+  });
+
   describe('arriving from a calculator with a run', () => {
     const TOKEN = 'e'.repeat(48);
     const INPUTS = {
@@ -307,6 +356,25 @@ describe('LoginForm', () => {
 
       await waitFor(() => expect(push).toHaveBeenCalledWith('/app'));
       expect(localStorage.getItem('auth_token')).toBe('secure-token');
+    });
+
+    // The run is attached first, and waits behind the code with the rest.
+    it('attaches the run, then sends an account waiting on its code to the code page', async () => {
+      global.fetch = jest.fn(async (url: RequestInfo | URL) => {
+        if (String(url).includes('/auth/login')) {
+          return { ok: true, json: async () => ({ token: 'secure-token', user: {}, emailVerificationPending: true }) };
+        }
+        if (String(url).includes('/auth/calculator-lead')) {
+          return { ok: true, json: async () => ({ attached: true }) };
+        }
+        return { ok: true, json: async () => ({ status: 'trialing', accessLevel: 'full' }) };
+      }) as unknown as typeof fetch;
+      render(<LoginForm />);
+      signIn();
+
+      await waitFor(() => expect(push).toHaveBeenCalledWith('/verify-email?send=1'));
+      expect(jest.mocked(global.fetch).mock.calls.some(([url]) => String(url).includes('/auth/calculator-lead'))).toBe(true);
+      expect(push).not.toHaveBeenCalledWith('/app');
     });
 
     it('asks for nothing when no calculator sent the visitor', () => {

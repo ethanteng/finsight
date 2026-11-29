@@ -9,7 +9,12 @@ import {
   validatePassword,
   verifyToken
 } from './utils';
-import { authenticateUser, AuthenticatedRequest } from './middleware';
+import {
+  authenticateForEmailVerification,
+  authenticateUser,
+  authenticateUserAllowUnverifiedEmail,
+  AuthenticatedRequest,
+} from './middleware';
 import { isAdminOperatorEmail } from './admin-emails';
 import { 
   sendEmailVerificationCode, 
@@ -38,8 +43,9 @@ const router = Router();
 const prisma = getPrismaClient();
 
 /**
- * Fire-and-forget list join for a no-card account. Callers must only invoke
- * this as the account is created, verified or not. Skips entirely when every
+ * Fire-and-forget list join for a no-card account. Callers invoke this once
+ * the address is proved: at registration when an emailed calculator link
+ * proved it, otherwise when the code is entered. Skips entirely when every
  * group id is unset, so an unconfigured trial group does not create a
  * no-group subscriber ahead of the nightly sync that would have added it.
  */
@@ -72,6 +78,110 @@ function enqueueTrialSignupMailerLite(params: {
   });
 }
 
+/**
+ * Exactly what "Convert to trial" in the admin panel does, with the picker's
+ * default end date, so a new no-card account does not wait for someone to
+ * click it.
+ *
+ * Awaited before the response it precedes — but caught, so Stripe can never
+ * fail that request. Fire-and-forget after the response left a window where
+ * the account was still Admin Created (`upgradeAction: checkout`) while the
+ * grant was in flight. The header caches that action for the session, and
+ * `/subscribe` can mint a Checkout Session before the trial row exists;
+ * finishing that Checkout beside the trial would bill twice. Finishing the
+ * grant first means the first subscription-status fetch already sees
+ * `billing_portal` (or Admin Created if Stripe refused).
+ */
+async function startSignupTrial(userId: string): Promise<void> {
+  if (!process.env.STRIPE_SECRET_KEY) {
+    return;
+  }
+  try {
+    await stripeService.grantAdminTrial({
+      userId,
+      trialEndsAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    });
+  } catch (error) {
+    console.error(`Signup trial not started for user ${userId}:`, error);
+  }
+}
+
+/**
+ * What registration holds back until the code proves the address: the trial
+ * and the marketing list. A spam signup that never verifies leaves no Stripe
+ * customer and no subscriber, and nobody's inbox receives a welcome sequence
+ * for an account they did not open.
+ *
+ * Only for a no-card signup, decided from the account as it stands. A paid
+ * checkout linked its subscription at registration, so it is not `inactive`;
+ * its trial is the one it bought, and paid accounts join the list through the
+ * nightly sync, as they always have.
+ */
+async function activateVerifiedSignup(userId: string): Promise<void> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      email: true,
+      tier: true,
+      createdAt: true,
+      subscriptionStatus: true,
+      acquisition: { select: { source: true } },
+      _count: { select: { subscriptions: true } },
+    },
+  });
+  if (!user || user.subscriptionStatus !== 'inactive' || user._count.subscriptions > 0) {
+    return;
+  }
+
+  await startSignupTrial(userId);
+
+  enqueueTrialSignupMailerLite({
+    email: user.email,
+    tier: user.tier,
+    createdAt: user.createdAt,
+    // Registration recorded where the signup came from, with a resolved lead
+    // outranking the page's own claim. `direct_or_unknown` is not an origin,
+    // so it joins the trial group alone, exactly as at registration.
+    origin: normalizeSignupOrigin(user.acquisition?.source),
+  });
+}
+
+const VERIFICATION_CODE_TTL_MS = 15 * 60 * 1000;
+const VERIFICATION_CODE_ATTEMPTS = 5;
+
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'P2002';
+}
+
+/**
+ * Replace the account's codes with a fresh one and mail it. Reports whether
+ * the mail was accepted.
+ *
+ * Codes are unique across every account and drawn from 900,000 values, and an
+ * account that never verifies keeps its code, so a new one can collide with a
+ * live one. That is retried rather than surfaced: at registration a collision
+ * would fail the request after the account exists, leaving an address that can
+ * neither verify nor register again.
+ */
+async function issueVerificationCode(userId: string, email: string): Promise<boolean> {
+  await prisma.emailVerificationCode.deleteMany({ where: { userId } });
+
+  for (let attempt = 1; ; attempt++) {
+    const code = generateRandomCode();
+    try {
+      await prisma.emailVerificationCode.create({
+        data: { code, userId, expiresAt: new Date(Date.now() + VERIFICATION_CODE_TTL_MS) },
+      });
+    } catch (error) {
+      if (isUniqueViolation(error) && attempt < VERIFICATION_CODE_ATTEMPTS) {
+        continue;
+      }
+      throw error;
+    }
+    return sendEmailVerificationCode(email, code);
+  }
+}
+
 // Verify token endpoint
 router.get('/verify', async (req: Request, res: Response) => {
   try {
@@ -96,7 +206,8 @@ router.get('/verify', async (req: Request, res: Response) => {
         tier: true,
         isActive: true,
         timeZone: true,
-        createdAt: true
+        createdAt: true,
+        emailVerificationPending: true
       }
     });
 
@@ -121,7 +232,10 @@ router.get('/verify', async (req: Request, res: Response) => {
       },
       // The browser leaves itself out of analytics when this is true; see
       // frontend/src/lib/internal-analytics.ts.
-      operator: isAdminOperatorEmail(user.email)
+      operator: isAdminOperatorEmail(user.email),
+      // The session is valid, but the product refuses it until the code is
+      // entered; the workspace sends the visitor to /verify-email instead.
+      emailVerificationPending: user.emailVerificationPending
     });
   } catch (error) {
     console.error('Token verification error:', error);
@@ -165,16 +279,8 @@ router.post('/register', registerRateLimit, async (req: Request, res: Response) 
        * can do is put the registrant in one of our own groups.
        */
       signupOrigin,
-      /*
-       * Set by a signup page that opens the workspace on
-       * `firstDecisionPending`. A page from before that field reads only
-       * `emailVerified` and sends every other signup to /verify-email, so it
-       * must still be mailed a code: without one, a backend shipped ahead of
-       * the frontend would strand calculator signups waiting for mail that
-       * never comes. Skipping the code is friction, not security (see below),
-       * so a client is allowed to say this about itself.
-       */
-      acceptsFirstDecisionHandoff,
+      // `acceptsFirstDecisionHandoff`, which older signup pages still send,
+      // is ignored: a client can no longer talk its way past the code.
     } = req.body;
     
     // Handle both parameter names for Stripe session ID
@@ -214,9 +320,8 @@ router.post('/register', registerRateLimit, async (req: Request, res: Response) 
 
     /*
      * Resolved here, before the account exists, because the answer decides
-     * three things: what the first decision is written from, whether the
-     * address is recorded as verified, and whether this signup is asked for a
-     * code at all.
+     * two things: what the first decision is written from, and whether the
+     * address is already proved or still has to be, by code.
      *
      * A lead token is forty-eight random characters. When the only place it
      * ever went is an email to the lead's own address, presenting one *and*
@@ -240,22 +345,20 @@ router.post('/register', registerRateLimit, async (req: Request, res: Response) 
     });
     const emailProvenByLink = calculatorLead !== null && !calculatorLead.lead.tokenDisclosed;
     /*
-     * Any resolved lead, disclosed or not, skips the code step. The calculators
-     * exist to get a visitor into Ask Linc to see their answer, and a code
-     * standing between the password and that answer is where they leave.
+     * Every other signup proves its address by code before anything happens
+     * to it — the trial page, a checkout, and a calculator run handed straight
+     * from its results page alike. Until it does, the product refuses the
+     * account (see `authenticate`), and the trial and the marketing list wait
+     * for the code (see `activateVerifiedSignup`).
      *
-     * This is a choice about friction, not about proof. The disclosed case
-     * still proves nothing about the inbox, which is why `emailVerified` above
-     * stays false for it. The code was never what guarded the workspace
-     * either: nothing server-side checks `emailVerified`, and the verify page
-     * has always offered "Skip for now". What a stranger could do with someone
-     * else's address here they could already do through that skip, and the
-     * owner of the address can still take the account back by resetting the
-     * password from their own inbox.
+     * The calculator handoff used to skip the code too, and so could anyone
+     * who clicked "Skip for now": nothing checked `emailVerified`, so a script
+     * could open accounts under any address, start a Stripe trial for each,
+     * and put every one of those addresses on the marketing list. A results
+     * page still hands its run straight to signup; the run is written as the
+     * first decision now and opens once the code is entered.
      */
-    const firstDecisionPending = calculatorLead !== null;
-    const skipsVerificationCode = emailProvenByLink
-      || (firstDecisionPending && acceptsFirstDecisionHandoff === true);
+    const emailVerificationPending = !emailProvenByLink;
 
     // Create user
     const user = await prisma.user.create({
@@ -265,6 +368,7 @@ router.post('/register', registerRateLimit, async (req: Request, res: Response) 
         tier,
         timeZone: normalizeTimeZone(timeZone),
         emailVerified: emailProvenByLink,
+        emailVerificationPending,
         subscriptionStatus: 'inactive'
       },
       select: {
@@ -315,24 +419,18 @@ router.post('/register', registerRateLimit, async (req: Request, res: Response) 
     });
 
     /*
-     * Skipped entirely for a calculator signup (see `firstDecisionPending` and
-     * `acceptsFirstDecisionHandoff`). No row is created for it either: an
-     * unused code is one more live credential for an account that will never
-     * be asked for it.
+     * Skipped only when an emailed link already proved the address. No row is
+     * created then either: an unused code is one more live credential for an
+     * account that will never be asked for it.
+     *
+     * A mail that fails to send does not fail the signup — the account
+     * exists, and the verify page can ask for another code.
      */
-    if (!skipsVerificationCode) {
-      const verificationCode = generateRandomCode();
-      const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
-
-      await prisma.emailVerificationCode.create({
-        data: {
-          code: verificationCode,
-          userId: user.id,
-          expiresAt
-        }
-      });
-
-      await sendEmailVerificationCode(user.email, verificationCode);
+    if (emailVerificationPending) {
+      const sent = await issueVerificationCode(user.id, user.email);
+      if (!sent) {
+        console.warn(`Verification code not mailed at registration for user ${user.id}`);
+      }
     }
 
     /*
@@ -359,35 +457,17 @@ router.post('/register', registerRateLimit, async (req: Request, res: Response) 
       tier: user.tier
     });
 
-    /*
-     * Exactly what "Convert to trial" in the admin panel does, with the
-     * picker's default end date, so a new no-card account no longer waits
-     * for someone to click it.
-     *
-     * Awaited before the 201 — but caught, so Stripe can never fail the
-     * signup. Fire-and-forget after the response left a window where the
-     * account was still Admin Created (`upgradeAction: checkout`) while the
-     * grant was in flight. The header caches that action for the session, and
-     * `/subscribe` can mint a Checkout Session before the trial row exists;
-     * finishing that Checkout beside the trial would bill twice. Finishing the
-     * grant first means the first subscription-status fetch already sees
-     * `billing_portal` (or Admin Created if Stripe refused).
-     */
-    if (!stripeSessionIdToUse && process.env.STRIPE_SECRET_KEY) {
-      try {
-        await stripeService.grantAdminTrial({
-          userId: user.id,
-          trialEndsAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-        });
-      } catch (error) {
-        console.error(`Signup trial not started for user ${user.id}:`, error);
-      }
+    // Only for an address already proved. Everyone else's trial starts when
+    // the code is entered, so a signup that never verifies never reaches
+    // Stripe. See `activateVerifiedSignup`.
+    if (!stripeSessionIdToUse && !emailVerificationPending) {
+      await startSignupTrial(user.id);
     }
 
     res.status(201).json({
-      message: skipsVerificationCode
-        ? 'User registered successfully. Your calculator result is waiting in your account.'
-        : 'User registered successfully. Please check your email for verification code.',
+      message: emailVerificationPending
+        ? 'User registered successfully. Please check your email for verification code.'
+        : 'User registered successfully. Your calculator result is waiting in your account.',
       user: {
         id: user.id,
         email: user.email,
@@ -398,13 +478,18 @@ router.post('/register', registerRateLimit, async (req: Request, res: Response) 
         emailVerified: user.emailVerified,
         createdAt: user.createdAt
       },
+      // Reported, never accepted. While true the product refuses this session
+      // and the client sends it to /verify-email.
+      emailVerificationPending,
       /*
        * The run is being written as this account's first decision, after this
-       * response. The client skips the code step and opens the workspace,
-       * which waits for that write. Reported, never accepted: the server
-       * resolved the lead.
+       * response, and the account can open it now: the emailed link proved
+       * the address. The client opens the workspace, which waits for that
+       * write. A lead whose address still needs its code is seeded too, but
+       * reports false here — by the time the code is entered the decision is
+       * long written, and an older client reads true as "skip the code".
        */
-      firstDecisionPending: firstDecisionPending && skipsVerificationCode,
+      firstDecisionPending: calculatorLead !== null && !emailVerificationPending,
       token
     });
 
@@ -427,24 +512,18 @@ router.post('/register', registerRateLimit, async (req: Request, res: Response) 
 
     /*
      * Put a no-card signup on the marketing list now rather than whenever the
-     * nightly sync next runs.
+     * nightly sync next runs — but only once the address is proved.
      *
-     * `mailerlite-sync` walks the whole user table at 3am into its own group,
-     * so these addresses were never lost — they were just up to a day late,
-     * which is too late for anything that should greet a new account. A
-     * visitor who only used a calculator and left an address was on a list
-     * within eight seconds; someone who created an account waited until
-     * morning.
+     * `mailerlite-sync` walks the user table at 3am into its own group, so
+     * these addresses were never lost; they were just up to a day late, which
+     * is too late for anything that should greet a new account.
      *
-     * This does not wait for the verification code, and that is a decision
-     * rather than an oversight: the address joins the list before anyone has
-     * proved they own it, which is the same set of addresses `mailerlite-sync`
-     * has always sent, just sooner. What it adds is that the trial group can
-     * carry a welcome sequence, so an unintended recipient of a forged
-     * registration can receive one. `/auth/register` is limited only per address. The
-     * verification mail's security note is written to match — it says the
-     * address was subscribed and points at the unsubscribe link — rather than
-     * promising something this no longer honours.
+     * This used to run for every registration, verified or not, as a
+     * deliberate trade for speed. Spam signups reversed that: each one put an
+     * address its owner never entered onto the trial group's welcome
+     * sequence. Now an address waiting on its code joins when the code is
+     * entered (`activateVerifiedSignup`), and the nightly sync skips it until
+     * then. The verification mail says so.
      *
      * Paid checkouts are left to the nightly sync. The trial group exists to
      * convert someone who has not paid.
@@ -453,7 +532,7 @@ router.post('/register', registerRateLimit, async (req: Request, res: Response) 
      * the account exists, and an email list must never be able to fail or
      * delay a registration.
      */
-    if (!stripeSessionIdToUse) {
+    if (!stripeSessionIdToUse && !emailVerificationPending) {
       enqueueTrialSignupMailerLite({
         email: user.email,
         tier: user.tier,
@@ -524,7 +603,10 @@ router.post('/login', async (req: Request, res: Response) => {
         createdAt: user.createdAt
       },
       token,
-      operator: isAdminOperatorEmail(user.email)
+      operator: isAdminOperatorEmail(user.email),
+      // Signing in does not get an unverified signup past its code: the client
+      // takes this session to /verify-email rather than the workspace.
+      emailVerificationPending: user.emailVerificationPending === true
     });
   } catch (error) {
     console.error('Login error:', error);
@@ -543,8 +625,12 @@ router.post('/login', async (req: Request, res: Response) => {
  *
  * The lead must name this account's address — see
  * `attachCalculatorLeadToAccount` — so a token for anyone else attaches nothing.
+ *
+ * Open to an account still waiting on its code: sign-in attaches the run
+ * before it knows where to go next, and the run waits behind the code like the
+ * rest of the workspace.
  */
-router.post('/calculator-lead', authenticateUser, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/calculator-lead', authenticateUserAllowUnverifiedEmail, async (req: AuthenticatedRequest, res: Response) => {
   if (!req.user) {
     return res.status(401).json({ error: 'Authentication required' });
   }
@@ -562,8 +648,9 @@ router.post('/calculator-lead', authenticateUser, async (req: AuthenticatedReque
   return res.json({ attached: outcome === 'attached' || outcome === 'already-attached' });
 });
 
-// Get current user profile
-router.get('/profile', authenticateUser, async (req: AuthenticatedRequest, res: Response) => {
+// Get current user profile. Open before verification: the verify page reads
+// the address the code went to, and whether there is still a code to enter.
+router.get('/profile', authenticateUserAllowUnverifiedEmail, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const user = await prisma.user.findUnique({
       where: { id: req.user!.id },
@@ -574,6 +661,7 @@ router.get('/profile', authenticateUser, async (req: AuthenticatedRequest, res: 
         timeZone: true,
         isActive: true,
         emailVerified: true,
+        emailVerificationPending: true,
         lastLoginAt: true,
         createdAt: true,
         updatedAt: true
@@ -684,7 +772,7 @@ router.put('/change-password', authenticateUser, async (req: AuthenticatedReques
 });
 
 // Logout (client-side token removal, but we can track it)
-router.post('/logout', authenticateUser, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/logout', authenticateUserAllowUnverifiedEmail, async (req: AuthenticatedRequest, res: Response) => {
   try {
     // In a more sophisticated system, you might want to blacklist the token
     // For now, we'll just return success and let the client remove the token
@@ -808,11 +896,22 @@ router.post('/reset-password', async (req: Request, res: Response) => {
   }
 });
 
-// Send email verification code
-router.post('/send-verification', authenticateUser, async (req: AuthenticatedRequest, res: Response) => {
+/*
+ * Sending a code costs an email in an inbox the caller may not own, so a new
+ * one waits a minute after the last. Both endpoints behave the same: they were
+ * written as "send" and "resend", and the verify page offered both.
+ */
+const VERIFICATION_RESEND_COOLDOWN_MS = 60 * 1000;
+
+async function sendFreshVerificationCode(
+  req: AuthenticatedRequest,
+  res: Response,
+  sentMessage: string
+) {
   try {
     const user = await prisma.user.findUnique({
-      where: { id: req.user!.id }
+      where: { id: req.user!.id },
+      select: { id: true, email: true, emailVerified: true }
     });
 
     if (!user) {
@@ -823,59 +922,73 @@ router.post('/send-verification', authenticateUser, async (req: AuthenticatedReq
       return res.status(400).json({ error: 'Email is already verified' });
     }
 
-    // Generate verification code
-    const verificationCode = generateRandomCode();
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
-
-    // Delete any existing verification codes for this user
-    await prisma.emailVerificationCode.deleteMany({
-      where: { userId: user.id }
-    });
-
-    // Create new verification code
-    await prisma.emailVerificationCode.create({
-      data: {
-        code: verificationCode,
+    const recentCode = await prisma.emailVerificationCode.findFirst({
+      where: {
         userId: user.id,
-        expiresAt
-      }
+        createdAt: { gte: new Date(Date.now() - VERIFICATION_RESEND_COOLDOWN_MS) }
+      },
+      select: { id: true }
     });
 
-    // Send verification email
-    const emailSent = await sendEmailVerificationCode(user.email, verificationCode);
+    if (recentCode) {
+      return res.status(429).json({ error: 'Please wait before requesting another verification code' });
+    }
+
+    const emailSent = await issueVerificationCode(user.id, user.email);
 
     if (!emailSent) {
       return res.status(500).json({ error: 'Failed to send verification email' });
     }
 
-    res.json({ message: 'Verification code sent to your email' });
+    res.json({ message: sentMessage });
   } catch (error) {
     console.error('Send verification error:', error);
     res.status(500).json({ error: 'Failed to send verification code' });
   }
+}
+
+// Send email verification code
+router.post('/send-verification', authenticateForEmailVerification, (req: AuthenticatedRequest, res: Response) =>
+  sendFreshVerificationCode(req, res, 'Verification code sent to your email'));
+
+// Resend verification code
+router.post('/resend-verification', authenticateForEmailVerification, (req: AuthenticatedRequest, res: Response) =>
+  sendFreshVerificationCode(req, res, 'Verification code resent to your email'));
+
+/*
+ * The code is now the only way into the workspace for a new signup, so
+ * guessing it has to be slower than a code expires. Six digits leave 900,000
+ * values and a code lives 15 minutes; ten tries per account in that time
+ * makes a guess a one-in-ninety-thousand shot. Keyed by account rather than
+ * address, because the caller is always signed in here.
+ */
+const verifyEmailRateLimit = createFixedWindowRateLimit({
+  limit: positiveIntFromEnv('VERIFY_EMAIL_RATE_LIMIT', 10),
+  windowMs: VERIFICATION_CODE_TTL_MS,
+  keyBy: (req) => (req as AuthenticatedRequest).user?.id,
+  trustedHops: positiveIntFromEnv('TRUSTED_PROXY_HOPS', 1),
+  message: 'Too many attempts. Wait a few minutes, or ask for a new code.',
 });
 
 // Verify email with code
-router.post('/verify-email', authenticateUser, async (req: AuthenticatedRequest, res: Response) => {
+router.post('/verify-email', authenticateForEmailVerification, verifyEmailRateLimit, async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { code } = req.body;
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
 
     if (!code) {
       return res.status(400).json({ error: 'Verification code is required' });
     }
 
-    // Find verification code
-    const verificationCode = await prisma.emailVerificationCode.findUnique({
-      where: { code },
-      include: { user: true }
+    const userId = req.user!.id;
+
+    // Looked up within this account only, so a guess says nothing about
+    // anyone else's codes.
+    const verificationCode = await prisma.emailVerificationCode.findFirst({
+      where: { code, userId }
     });
 
     if (!verificationCode) {
       return res.status(400).json({ error: 'Invalid verification code' });
-    }
-
-    if (verificationCode.userId !== req.user!.id) {
-      return res.status(403).json({ error: 'Verification code does not belong to this user' });
     }
 
     if (verificationCode.used) {
@@ -886,81 +999,60 @@ router.post('/verify-email', authenticateUser, async (req: AuthenticatedRequest,
       return res.status(400).json({ error: 'Verification code has expired' });
     }
 
-    // Mark email as verified
-    await prisma.user.update({
-      where: { id: req.user!.id },
-      data: { emailVerified: true }
+    // Claimed before anything is granted, so two submits of one code cannot
+    // both get through.
+    const claimed = await prisma.emailVerificationCode.updateMany({
+      where: { id: verificationCode.id, used: false },
+      data: { used: true }
+    });
+    if (claimed.count === 0) {
+      return res.status(400).json({ error: 'Verification code has already been used' });
+    }
+
+    const account = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { emailVerificationPending: true }
     });
 
-    // Mark code as used
-    await prisma.emailVerificationCode.update({
-      where: { id: verificationCode.id },
-      data: { used: true }
+    /*
+     * A signup waiting on this code is activated *before* the flag clears, so
+     * `create-checkout-session` keeps refusing the account for as long as the
+     * trial grant is still talking to Stripe. Clearing it first left a window
+     * in which a Checkout minted in another tab saw neither a pending account
+     * nor a trial, and finishing it would have billed beside the trial.
+     *
+     * The trial and list join run once per code, which the claim above makes
+     * single-use. Two codes for one account can only both be live across a
+     * resend, which waits a minute after the last code; and should two
+     * activations ever overlap, the second grant finds the first's trial, a
+     * trial with no card never bills, and the list join is idempotent.
+     *
+     * A failure in the activation must not fail the verification: the code is
+     * spent and the address is proved, so a retry could only be refused. If
+     * the process dies before the flag clears, the account stays pending and
+     * simply asks for a new code, which activates it again.
+     *
+     * An account from before verification was required has nothing pending
+     * and is simply marked verified.
+     */
+    if (account?.emailVerificationPending) {
+      try {
+        // Awaited before the 200 for the reason `startSignupTrial` gives.
+        await activateVerifiedSignup(userId);
+      } catch (error) {
+        console.error(`Signup activation failed after verification for user ${userId}:`, error);
+      }
+    }
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: { emailVerified: true, emailVerificationPending: false }
     });
 
     res.json({ message: 'Email verified successfully' });
   } catch (error) {
     console.error('Verify email error:', error);
     res.status(500).json({ error: 'Failed to verify email' });
-  }
-});
-
-// Resend verification code
-router.post('/resend-verification', authenticateUser, async (req: AuthenticatedRequest, res: Response) => {
-  try {
-    const user = await prisma.user.findUnique({
-      where: { id: req.user!.id }
-    });
-
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    if (user.emailVerified) {
-      return res.status(400).json({ error: 'Email is already verified' });
-    }
-
-    // Check if there's a recent verification code (rate limiting)
-    const recentCode = await prisma.emailVerificationCode.findFirst({
-      where: { 
-        userId: user.id,
-        createdAt: { gte: new Date(Date.now() - 60 * 1000) } // Within last minute
-      }
-    });
-
-    if (recentCode) {
-      return res.status(429).json({ error: 'Please wait before requesting another verification code' });
-    }
-
-    // Generate new verification code
-    const verificationCode = generateRandomCode();
-    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
-
-    // Delete any existing verification codes for this user
-    await prisma.emailVerificationCode.deleteMany({
-      where: { userId: user.id }
-    });
-
-    // Create new verification code
-    await prisma.emailVerificationCode.create({
-      data: {
-        code: verificationCode,
-        userId: user.id,
-        expiresAt
-      }
-    });
-
-    // Send verification email
-    const emailSent = await sendEmailVerificationCode(user.email, verificationCode);
-
-    if (!emailSent) {
-      return res.status(500).json({ error: 'Failed to send verification email' });
-    }
-
-    res.json({ message: 'Verification code resent to your email' });
-  } catch (error) {
-    console.error('Resend verification error:', error);
-    res.status(500).json({ error: 'Failed to resend verification code' });
   }
 });
 

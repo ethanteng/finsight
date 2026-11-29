@@ -25,6 +25,7 @@ import {
 } from '@/lib/post-login-redirect';
 import { attachCalculatorLead } from '@/lib/calculator-lead-attach';
 import { markInternalAnalyticsBrowser } from '@/lib/internal-analytics';
+import { VERIFY_EMAIL_SEND_PATH } from '@/lib/email-verification';
 import {
   COAST_FIRE_REF_COOKIE,
   fetchCoastFireSignupContext,
@@ -284,7 +285,13 @@ function LoginFormContent() {
         return;
       }
 
-      let data: { token?: string; user?: { timeZone?: string }; error?: string; operator?: boolean };
+      let data: {
+        token?: string;
+        user?: { timeZone?: string };
+        error?: string;
+        operator?: boolean;
+        emailVerificationPending?: boolean;
+      };
       try {
         data = await res.json();
       } catch {
@@ -294,49 +301,60 @@ function LoginFormContent() {
       }
 
       if (res.ok && data.token) {
-        // Check subscription status before redirecting - show expiry message immediately if needed
-        let statusRes: Response;
-        try {
-          statusRes = await fetch(`${API_URL}/api/stripe/subscription-status`, {
-            headers: { 'Authorization': `Bearer ${data.token}` }
-          });
-        } catch {
-          if (isFreeTrialFlow) pushTrialLoginError('network_error');
-          setError('Network error. Please try again.');
-          return;
-        }
-
-        if (statusRes.status === 401) {
-          const errorData = await statusRes.json().catch(() => ({}));
-          const errorMessage = errorData.error || '';
-          if (errorMessage.toLowerCase().includes('subscription') && errorMessage.toLowerCase().includes('expired')) {
-            if (isFreeTrialFlow) pushTrialLoginError('server_rejected');
-            setLapsedToken(data.token);
-            setSubscriptionExpired(true);
-            setError('');
-            return;
-          }
-          if (isFreeTrialFlow) pushTrialLoginError('server_rejected');
-          setError(errorMessage || 'Your session could not be verified.');
-          return;
-        }
-
-        if (statusRes.ok) {
-          let statusData: { status?: string; accessLevel?: string };
+        /*
+         * A signup still waiting on its code goes to the code page whatever
+         * its subscription says. Checking for a lapsed subscription first would
+         * offer a renewal that checkout refuses until the address is proved,
+         * leaving an account that could neither verify nor pay. Once the code
+         * is in, the workspace's own subscription check sends a lapsed account
+         * back here to renew.
+         */
+        const awaitingCode = data.emailVerificationPending === true;
+        if (!awaitingCode) {
+          // Check subscription status before redirecting - show expiry message immediately if needed
+          let statusRes: Response;
           try {
-            statusData = await statusRes.json();
+            statusRes = await fetch(`${API_URL}/api/stripe/subscription-status`, {
+              headers: { 'Authorization': `Bearer ${data.token}` }
+            });
           } catch {
-            if (isFreeTrialFlow) pushTrialLoginError('unknown');
-            setError('Your session could not be verified.');
+            if (isFreeTrialFlow) pushTrialLoginError('network_error');
+            setError('Network error. Please try again.');
             return;
           }
-          // Only show subscription expired for canceled subscriptions, not inactive (e.g. admin-created accounts)
-          if (statusData.status === 'canceled' && statusData.accessLevel !== 'full') {
+
+          if (statusRes.status === 401) {
+            const errorData = await statusRes.json().catch(() => ({}));
+            const errorMessage = errorData.error || '';
+            if (errorMessage.toLowerCase().includes('subscription') && errorMessage.toLowerCase().includes('expired')) {
+              if (isFreeTrialFlow) pushTrialLoginError('server_rejected');
+              setLapsedToken(data.token);
+              setSubscriptionExpired(true);
+              setError('');
+              return;
+            }
             if (isFreeTrialFlow) pushTrialLoginError('server_rejected');
-            setLapsedToken(data.token);
-            setSubscriptionExpired(true);
-            setError('');
+            setError(errorMessage || 'Your session could not be verified.');
             return;
+          }
+
+          if (statusRes.ok) {
+            let statusData: { status?: string; accessLevel?: string };
+            try {
+              statusData = await statusRes.json();
+            } catch {
+              if (isFreeTrialFlow) pushTrialLoginError('unknown');
+              setError('Your session could not be verified.');
+              return;
+            }
+            // Only show subscription expired for canceled subscriptions, not inactive (e.g. admin-created accounts)
+            if (statusData.status === 'canceled' && statusData.accessLevel !== 'full') {
+              if (isFreeTrialFlow) pushTrialLoginError('server_rejected');
+              setLapsedToken(data.token);
+              setSubscriptionExpired(true);
+              setError('');
+              return;
+            }
           }
         }
 
@@ -363,7 +381,20 @@ function LoginFormContent() {
          * still being written. If it does not attach (a token for another
          * address, an expired lead), signing in carries on as usual.
          */
-        if (calculatorRun && await attachCalculatorLead(data.token, calculatorRun.ref)) {
+        const attachedRun = calculatorRun
+          ? await attachCalculatorLead(data.token, calculatorRun.ref)
+          : false;
+        /*
+         * A signup that never entered its code. Signing in does not get past
+         * it: the workspace would refuse every request, so the session goes to
+         * the code page, which sends a fresh code — the one from registration
+         * has usually expired. Any run attached above waits there too.
+         */
+        if (awaitingCode) {
+          router.push(VERIFY_EMAIL_SEND_PATH);
+          return;
+        }
+        if (attachedRun) {
           router.push(DEFAULT_POST_LOGIN_DESTINATION);
           return;
         }

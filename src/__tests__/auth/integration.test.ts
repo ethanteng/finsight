@@ -19,6 +19,23 @@ jest.mock('../../data/orchestrator', () => ({
 
 const prisma = new PrismaClient();
 
+/**
+ * Enter the code registration mailed, as the signup would. Every new account
+ * is refused by the product until it does.
+ */
+async function verifyByCode(token: string, email: string) {
+  const code = await prisma.emailVerificationCode.findFirst({
+    where: { user: { email: email.toLowerCase() }, used: false },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (!code) throw new Error('Registration mailed no verification code');
+  const response = await request(app)
+    .post('/auth/verify-email')
+    .set('Authorization', `Bearer ${token}`)
+    .send({ code: code.code });
+  expect(response.status).toBe(200);
+}
+
 describe('Authentication Integration', () => {
   const testUser = {
     email: 'test@example.com',
@@ -171,6 +188,43 @@ describe('Authentication Integration', () => {
     });
   });
 
+  describe('Email verification', () => {
+    it('refuses a new account until its code is entered, then lets it in', async () => {
+      const registerResponse = await request(app)
+        .post('/auth/register')
+        .send(testUser)
+        .expect(201);
+      const token = registerResponse.body.token;
+      expect(registerResponse.body.emailVerificationPending).toBe(true);
+
+      const refused = await request(app)
+        .post('/ask/display-real')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ question: 'What is my account balance?' });
+      expect(refused.status).toBe(403);
+      expect(refused.body.code).toBe('EMAIL_NOT_VERIFIED');
+
+      // The verify page reads the profile before the code is in.
+      const profile = await request(app)
+        .get('/auth/profile')
+        .set('Authorization', `Bearer ${token}`);
+      expect(profile.status).toBe(200);
+      expect(profile.body.user.emailVerificationPending).toBe(true);
+
+      await verifyByCode(token, testUser.email);
+
+      const allowed = await request(app)
+        .post('/ask/display-real')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ question: 'What is my account balance?' });
+      expect(allowed.status).toBe(200);
+
+      const account = await prisma.user.findUnique({ where: { email: testUser.email } });
+      expect(account?.emailVerified).toBe(true);
+      expect(account?.emailVerificationPending).toBe(false);
+    });
+  });
+
   describe('Protected Endpoints', () => {
     it('should access protected endpoint with valid token', async () => {
       // First ensure we have a valid token by registering and logging in
@@ -181,6 +235,7 @@ describe('Authentication Integration', () => {
       let token = authToken;
       if (registerResponse.status === 201) {
         token = registerResponse.body.token;
+        await verifyByCode(token, testUser.email);
       } else if (registerResponse.status === 409) {
         // User exists, try to login to get token
         const loginResponse = await request(app)
@@ -240,6 +295,7 @@ describe('Authentication Integration', () => {
       let token = authToken;
       if (registerResponse.status === 201) {
         token = registerResponse.body.token;
+        await verifyByCode(token, testUser.email);
       } else if (registerResponse.status === 409) {
         // User exists, try to login to get token
         const loginResponse = await request(app)
@@ -273,6 +329,7 @@ describe('Authentication Integration', () => {
       let token = authToken;
       if (registerResponse.status === 201) {
         token = registerResponse.body.token;
+        await verifyByCode(token, testUser.email);
       } else if (registerResponse.status === 409) {
         // User exists, try to login to get token
         const loginResponse = await request(app)

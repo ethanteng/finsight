@@ -20,8 +20,9 @@ shares its machinery. This page covers what differs.
 3. For a new address it sends the figure-free "plan waiting" email through
    Resend as HTML and plain text, and the page takes the returned token
    straight to `/getstarted?source=retirement-calculator&entry=results_page`,
-   where the visitor chooses a password. Registration skips the code and opens
-   `/app` on the seeded first decision. An address that already has an account
+   where the visitor chooses a password and then enters the verification code
+   registration mails, which opens `/app` on the seeded first decision (see
+   `EMAIL_VERIFICATION.md`). An address that already has an account
    gets the same figure-free email worded for sign-in, linked to
    `/retirement/continue?ref=<token>&to=sign-in`, and the page sends it to
    `/login?source=retirement-calculator`. Either way, sign-in attaches the run

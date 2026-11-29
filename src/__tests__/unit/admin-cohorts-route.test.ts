@@ -4,6 +4,16 @@ import adminCohortRoutes from '../../routes/admin-cohorts';
 import { getActivationReport, getEngagementReport } from '../../cohort-analytics/service';
 import { getVisitorReport } from '../../cohort-analytics/visitor-service';
 
+// The admin check reads the account behind the address; this one is a
+// verified operator.
+jest.mock('../../prisma-client', () => ({
+  getPrismaClient: () => ({
+    user: {
+      findUnique: async () => ({ email: 'admin@example.com', isActive: true, emailVerificationPending: false }),
+    },
+  }),
+}));
+
 jest.mock('../../cohort-analytics/service', () => ({
   getEngagementReport: jest.fn().mockResolvedValue({ kind: 'engagement' }),
   getActivationReport: jest.fn().mockResolvedValue({ kind: 'activation' }),
