@@ -6,7 +6,7 @@ import {
   resetPendingFirstDecisionCache,
 } from '@/lib/pending-first-decision';
 
-const mockRouter = { push: jest.fn() };
+const mockRouter = { push: jest.fn(), replace: jest.fn() };
 jest.mock('next/navigation', () => ({ useRouter: () => mockRouter }));
 jest.mock('@/components/FinanceQA', () => ({
   __esModule: true,
@@ -299,5 +299,39 @@ describe('AppPageClient analytics opt-out', () => {
 
     await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(expect.stringContaining('/conversations'), expect.anything()));
     expect(localStorage.getItem('asklinc_internal_analytics_browser')).toBeNull();
+  });
+});
+
+describe('AppPageClient and the verification code', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    localStorage.setItem('auth_token', 'registration-token');
+    resetPendingFirstDecisionCache();
+  });
+
+  /*
+   * A valid session whose code was never entered. Every request the workspace
+   * makes would be refused, so it goes to the code page instead, asking for a
+   * fresh code, and keeps its session for when the code is in.
+   */
+  it('sends a signup still waiting on its code to the code page', async () => {
+    global.fetch = jest.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/auth/verify')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ user: { email: 'new@example.com' }, emailVerificationPending: true }),
+        });
+      }
+      return Promise.resolve({ ok: false, status: 403, json: async () => ({ code: 'EMAIL_NOT_VERIFIED' }) });
+    });
+
+    render(<AppPageClient />);
+
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith('/verify-email?send=1'));
+    expect(global.fetch).not.toHaveBeenCalledWith(expect.stringContaining('/conversations'), expect.anything());
+    expect(global.fetch).not.toHaveBeenCalledWith(expect.stringContaining('/api/stripe/subscription-status'), expect.anything());
+    expect(localStorage.getItem('auth_token')).toBe('registration-token');
   });
 });

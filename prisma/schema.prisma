@@ -15,9 +15,12 @@ model User {
   tier                         String                        @default("premium")
   isActive                     Boolean                       @default(true)
   emailVerified                Boolean                       @default(false)
-  /// Registration deferred the trial grant and the marketing-list join until
-  /// the address is verified. Cleared by the verification that performs them.
-  signupActivationPending      Boolean                       @default(false)
+  /// Set at registration for an account that has not proved its address yet,
+  /// and cleared by the code that proves it. While set, the product refuses
+  /// the account (`EMAIL_NOT_VERIFIED`), and the trial grant and marketing-list
+  /// join registration would have made wait for the code. Accounts created
+  /// before verification was required never carry it, so they are not gated.
+  emailVerificationPending     Boolean                       @default(false)
   lastLoginAt                  DateTime?
   createdAt                    DateTime                      @default(now())
   updatedAt                    DateTime                      @updatedAt

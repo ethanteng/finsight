@@ -50,10 +50,12 @@ brings back anyone who leaves before the password.
    retirement age and spending — and no result. Arriving straight from the
    page skips the token exchange, because the stored context already carries
    the same token, and is reported as `calculator_results_page_cta_opened`.
-7. Registering with that token writes the run as the account's first decision,
-   skips the verification code, skips the sign-in form, and opens `/app` on the
-   session registration returns. `/app` waits for the decision and opens it.
-   See **Saving a run to an account**.
+7. Registering with that token writes the run as the account's first decision
+   and skips the sign-in form. A token the page was handed proves nothing about
+   the inbox, so the visitor enters the emailed verification code first, and
+   `/app` then opens on the decision. A visitor who followed the emailed link
+   instead skips the code, and `/app` waits for the decision and opens it. See
+   **Saving a run to an account** and `EMAIL_VERIFICATION.md`.
 8. The email's call to action, "Open my plan in Ask Linc", links to
    `/coast-fire/continue?ref=<token>`. This is what someone who left the signup
    page comes back to, and the only route for a visitor whose browser refused
@@ -173,26 +175,23 @@ The capture takes the visitor to signup with their address prefilled, and the
 email links back to the same place. Three things happen when someone registers
 with that token:
 
-- **The verification code is skipped, for any resolved lead.** A code between
-  the password and the answer is where the visitor leaves, and the calculators
-  exist to get them in front of that answer in Ask Linc. When the signup page
-  sends `acceptsFirstDecisionHandoff: true`, `/auth/register` creates no code
-  row and sends no code mail, and reports `firstDecisionPending: true` so the
-  client opens `/app` rather than `/verify-email`. A page from before that
-  field reads only `emailVerified`, so it still gets a code for a disclosed
-  lead; that is what makes the deploy order free.
-
-  This is a choice about friction, not about proof, and the account records the
-  difference. A token that only ever left this system inside a message to the
-  lead's own address demonstrates control of that inbox, so such a signup is
-  stored with `emailVerified: true`. The token handed back to the page in step
-  4 demonstrates nothing — anyone can type somebody else's address into the
+- **Only the emailed link skips the verification code.** A token that only
+  ever left this system inside a message to the lead's own address
+  demonstrates control of that inbox, so such a signup is stored with
+  `emailVerified: true`, nothing pending, and opens `/app` without a code
+  (`firstDecisionPending: true`). The token handed back to the page in step 4
+  demonstrates nothing — anyone can type somebody else's address into the
   calculator — so the row is stamped `tokenDisclosedAt` before the token is
-  returned, and a signup with a stamped lead is stored with `emailVerified:
-  false`. Nothing server-side gates on `emailVerified`, and the verify page has
-  always offered "Skip for now", so the code was never what guarded the
-  workspace. The owner of an address someone else registered can take the
-  account back by resetting the password from their own inbox.
+  returned, and a signup with a stamped lead gets a code like any other
+  signup: `emailVerificationPending: true`, refused by the API until the code
+  is entered, its trial and list join held until then. The run is still
+  seeded, so it is waiting when the code is in.
+
+  Until November 2026 any resolved lead skipped the code, and the verify page
+  offered "Skip for now". Nothing server-side checked `emailVerified`, which
+  let spam signups run up Stripe trials and MailerLite welcome sequences.
+  `acceptsFirstDecisionHandoff`, which asked for that skip, is now ignored.
+  See `EMAIL_VERIFICATION.md`.
 
   `resolveCalculatorLead` is resolved on the server, before the account exists,
   from the token alone — a client cannot declare itself verified or skip the

@@ -467,24 +467,17 @@ export function pushTrialVerifySuccess(): void {
 }
 
 /** Authenticated signup is ready to hand off to /app, not proof it loaded.
- * Emit before clearing same-tab attribution. Skipping is not email verification.
+ * Emit before clearing same-tab attribution.
+ *
+ * Every method left is a proved address. `verification_skipped` ("Skip for
+ * now") and `calculator_handoff` (a run the results page handed over, with no
+ * code) were retired when the code became required; the admin funnel still
+ * reads them from the history recorded before that.
  */
 export function pushTrialSignupCompleted(
-  completionMethod: 'email_link' | 'verification_code' | 'verification_skipped' | 'already_verified' | 'calculator_handoff',
+  completionMethod: 'email_link' | 'verification_code' | 'already_verified',
 ): void {
   pushTrialFunnelEvent('trial_signup_completed', { completion_method: completionMethod });
-}
-
-/**
- * "Skip for now" — the other way into the workspace from this screen.
- *
- * It used to route to `/login`, where `trial_login_success` reported the
- * completion. Skipping now opens the workspace directly, so without this the
- * funnel would simply lose everyone who took that door. Completion is
- * reported separately from verification by `trial_signup_completed`.
- */
-export function pushTrialVerifySkipped(): void {
-  pushTrialFunnelEvent('trial_verify_skipped');
 }
 
 export function pushTrialLoginViewed(): void {

@@ -158,6 +158,6 @@ export const COAST_FIRE_FAQ: CoastFireFaq[] = [
   {
     question: "Is the Coast FIRE calculator free?",
     answer:
-      "Yes. The calculator is free and shows your result right on the page, with no email needed. To add what the simple formula leaves out, like what you still save, when Social Security starts, a partner, taxes, and health coverage, enter your email and choose a password, and your run opens in Ask Linc. There is no code to enter and no credit card.",
+      "Yes. The calculator is free and shows your result right on the page, with no email needed. To add what the simple formula leaves out, like what you still save, when Social Security starts, a partner, taxes, and health coverage, enter your email, choose a password and confirm the code we email you, and your run opens in Ask Linc. No credit card.",
   },
 ];

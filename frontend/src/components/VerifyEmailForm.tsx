@@ -7,7 +7,6 @@ import AuthFlowShell from './auth/AuthFlowShell';
 import {
   pushTrialVerifyError,
   pushTrialSignupCompleted,
-  pushTrialVerifySkipped,
   pushTrialVerifySubmit,
   pushTrialVerifySuccess,
   pushTrialVerifyViewed,
@@ -17,6 +16,7 @@ import {
   isFreeTrialSignupContinuation,
 } from '@/lib/trial-signup-flow';
 import { DEFAULT_POST_LOGIN_DESTINATION } from '@/lib/post-login-redirect';
+import { VERIFY_EMAIL_PATH, VERIFY_EMAIL_SEND_PARAM } from '@/lib/email-verification';
 
 /*
  * Only what the "your subscription is ready" banner needs. The address and the
@@ -37,6 +37,16 @@ function VerifyEmailFormContent() {
   const [isResending, setIsResending] = useState(false);
   const [subscriptionContext, setSubscriptionContext] = useState<SubscriptionContext | null>(null);
   const [isFreeTrialFlow, setIsFreeTrialFlow] = useState(false);
+  // Where the code went, so a mistyped address is visible before anyone waits
+  // on an inbox that will never receive it.
+  const [address, setAddress] = useState<string | null>(null);
+  /*
+   * Every new signup has to enter the code: the API refuses it until then. An
+   * account from before that rule never had to, and still does not, so the
+   * way past this page is offered to it alone.
+   */
+  const [canSkip, setCanSkip] = useState(false);
+  const autoSendRef = useRef(false);
   const trialViewedRef = useRef(false);
   const trialCompletedRef = useRef(false);
   // Once the visitor submits a code (or skips), the mount-time profile probe
@@ -103,10 +113,14 @@ function VerifyEmailFormContent() {
         if (ignoreProfileProbeRef.current || controller.signal.aborted) return;
         if (!res.ok) return;
         const data = (await res.json().catch(() => ({}))) as {
-          user?: { emailVerified?: boolean };
+          user?: { email?: string; emailVerified?: boolean; emailVerificationPending?: boolean };
         };
         if (ignoreProfileProbeRef.current || controller.signal.aborted) return;
-        if (data.user?.emailVerified !== true) return;
+        if (data.user?.emailVerified !== true) {
+          if (typeof data.user?.email === 'string') setAddress(data.user.email);
+          setCanSkip(data.user?.emailVerificationPending === false);
+          return;
+        }
 
         if (isFreeTrialSignupContinuation(searchParams)) {
           if (!trialCompletedRef.current) {
@@ -129,6 +143,48 @@ function VerifyEmailFormContent() {
       }
     };
   }, [router, searchParams]);
+
+  /*
+   * Arriving from sign-in or from a page that refused the session (`send=1`),
+   * the code sent at registration has usually expired, so ask for a fresh one
+   * once. A refusal is left unsaid: a code sent under a minute ago is still
+   * good, and the button below covers anything else. The flag is then dropped
+   * from the address so a reload does not ask again.
+   */
+  useEffect(() => {
+    if (autoSendRef.current || searchParams.get(VERIFY_EMAIL_SEND_PARAM) !== '1') return;
+    autoSendRef.current = true;
+    const token = localStorage.getItem('auth_token');
+    if (!token) return;
+
+    const API_URL = process.env.NEXT_PUBLIC_API_URL;
+    void (async () => {
+      try {
+        const res = await fetch(`${API_URL}/auth/resend-verification`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) setSuccess('We sent a new code to your inbox.');
+      } catch {
+        // The button below still works.
+      }
+    })();
+
+    const rest = new URLSearchParams(searchParams.toString());
+    rest.delete(VERIFY_EMAIL_SEND_PARAM);
+    const query = rest.toString();
+    router.replace(query ? `${VERIFY_EMAIL_PATH}?${query}` : VERIFY_EMAIL_PATH);
+  }, [router, searchParams]);
+
+  const handleSignOut = () => {
+    abandonProfileProbe();
+    try {
+      localStorage.removeItem('auth_token');
+    } catch {
+      // Nothing to clear.
+    }
+    router.push('/login');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -220,41 +276,11 @@ function VerifyEmailFormContent() {
     }
   };
 
-  const handleSendCode = async () => {
-    setIsResending(true);
-    setError('');
-
-    try {
-      const API_URL = process.env.NEXT_PUBLIC_API_URL;
-      const token = localStorage.getItem('auth_token');
-      
-      const res = await fetch(`${API_URL}/auth/send-verification`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`,
-        },
-      });
-
-      const data = await res.json();
-
-      if (res.ok) {
-        setSuccess('Verification code sent to your email');
-      } else {
-        setError(data.error || 'Failed to send verification code');
-      }
-    } catch (_error) {
-      setError('Network error. Please try again.');
-    } finally {
-      setIsResending(false);
-    }
-  };
-
   return (
     <AuthFlowShell
       eyebrow="One last step"
       title="Verify your email."
-      description="Enter the six-digit code we sent to your inbox to activate your Ask Linc account."
+      description={`Enter the six-digit code we sent to ${address ?? 'your inbox'} to activate your Ask Linc account.`}
       asideTitle="Your financial context stays yours."
       asideDescription="Email verification helps keep your private workspace and connected financial information in the right hands."
       benefits={[
@@ -323,7 +349,7 @@ function VerifyEmailFormContent() {
         </form>
 
         <div className="mt-7 border-t border-[#123c2f]/10 pt-6">
-          <div className="flex flex-col items-center justify-center gap-3 sm:flex-row sm:gap-5">
+          <div className="flex items-center justify-center">
             <button
               type="button"
               onClick={handleResendCode}
@@ -331,36 +357,28 @@ function VerifyEmailFormContent() {
               className="inline-flex items-center gap-2 text-sm font-semibold text-[#175cce] hover:underline disabled:opacity-50"
             >
               <RefreshCw className={isResending ? 'animate-spin' : ''} size={15} />
-              {isResending ? 'Sending…' : 'Resend code'}
-            </button>
-            <button
-              type="button"
-              onClick={handleSendCode}
-              disabled={isResending}
-              className="text-sm font-semibold text-[#34594e] hover:text-[#123c2f] disabled:opacity-50"
-            >
-              Send a new code
+              {isResending ? 'Sending…' : 'Send a new code'}
             </button>
           </div>
         </div>
 
-        <div className="mt-5 text-center">
-          <Link
-            href={DEFAULT_POST_LOGIN_DESTINATION}
-            onClick={() => {
-              if (!isFreeTrialFlow || trialCompletedRef.current || !localStorage.getItem('auth_token')) return;
-              abandonProfileProbe();
-              trialCompletedRef.current = true;
-              // Report before clearing: the event reads the attribution this
-              // call is about to drop, and a skip is a completion too.
-              pushTrialVerifySkipped();
-              pushTrialSignupCompleted('verification_skipped');
-              completeFreeTrialSignupFlow();
-            }}
+        <div className="mt-5 flex flex-col items-center gap-2 text-center">
+          {canSkip && (
+            <Link
+              href={DEFAULT_POST_LOGIN_DESTINATION}
+              onClick={abandonProfileProbe}
+              className="text-sm text-[#71857f] hover:text-[#123c2f]"
+            >
+              Skip for now
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={handleSignOut}
             className="text-sm text-[#71857f] hover:text-[#123c2f]"
           >
-            Skip for now
-          </Link>
+            Wrong address? Sign out
+          </button>
         </div>
     </AuthFlowShell>
   );

@@ -111,8 +111,10 @@ async function authenticate(
 
     // Every signup proves its address by code (or by an emailed calculator
     // link) before the workspace opens. This is what makes that step required
-    // rather than a page a visitor can navigate past.
-    if (!user.emailVerified && !options.allowUnverifiedEmail) {
+    // rather than a page a visitor can navigate past. Keyed on the pending
+    // flag, not on `emailVerified`: accounts from before the step was required
+    // never had to verify and are left as they were.
+    if (user.emailVerificationPending && !options.allowUnverifiedEmail) {
       res.status(403).json({
         error: 'Verify your email address to continue.',
         code: EMAIL_NOT_VERIFIED_CODE,

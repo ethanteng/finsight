@@ -151,24 +151,25 @@ const COAST_FIRE_TRIAL_COPY = {
 /**
  * The two calculator arrivals that hold a saved run. The calculators show
  * their answer on the page and lock the details Ask Linc adds; the account is
- * where those open, with the run as the first decision. This page is the last
- * step before it, so it says what is behind the password and that nothing else
- * stands in the way: registration skips the code step for a resolved lead (see
- * `auth/routes`). Like the email, it states no figure from the run.
+ * where those open, with the run as the first decision. This page says what is
+ * behind the password and the one step after it: the six-digit code every new
+ * account enters (see `auth/routes`), skipped only when the visitor followed
+ * our email here, which already proved the address. Like the email, it states
+ * no figure from the run.
  */
 const COAST_FIRE_RESULT_WAITING_COPY = {
   ...COAST_FIRE_TRIAL_COPY,
   eyebrow: 'Your Coast FIRE plan is saved',
   title: 'Choose a password to unlock it.',
   description:
-    'Your run opens in Ask Linc as your first decision, ready for the details the calculator leaves out. There is no code to enter.',
+    'Your run opens in Ask Linc as your first decision, ready for the details the calculator leaves out. We’ll email you a code to confirm your address first.',
   benefits: [
     'Pick up from your Coast FIRE result as your first decision',
     'Add what you still save, Social Security, a partner, taxes and health coverage',
     'Full access for 30 days — no credit card',
   ],
   submit: 'Create account and unlock my plan',
-  submitting: 'Opening your plan…',
+  submitting: 'Creating your account…',
 };
 
 const RETIREMENT_RESULT_WAITING_COPY = {
@@ -176,14 +177,14 @@ const RETIREMENT_RESULT_WAITING_COPY = {
   eyebrow: 'Your retirement plan is saved',
   title: 'Choose a password to unlock it.',
   description:
-    'Your run opens in Ask Linc as your first decision, ready for the details the calculator leaves out. There is no code to enter.',
+    'Your run opens in Ask Linc as your first decision, ready for the details the calculator leaves out. We’ll email you a code to confirm your address first.',
   benefits: [
     'Pick up from your retirement result as your first decision',
     'Add a pension, a partner, taxes and health coverage',
     'Full access for 30 days — no credit card',
   ],
   submit: 'Create account and unlock my plan',
-  submitting: 'Opening your plan…',
+  submitting: 'Creating your account…',
 };
 
 const ACCOUNT_COPY = {
@@ -226,9 +227,9 @@ function RegisterFormContent({ variant }: { variant: RegisterFormVariant }) {
    * sessionStorage. That is one copy too few: storage can be blocked outright
    * by a privacy setting, and the stored context expires after two hours while
    * the token itself is good for ninety days. In either case the cookie is
-   * already gone, so registration would omit `calculatorRef` — sending someone
-   * who followed a link from their own inbox through verification anyway and
-   * quietly dropping the first decision they were promised.
+   * already gone, so registration would omit `calculatorRef` — asking someone
+   * who followed a link from their own inbox for a code anyway and quietly
+   * dropping the first decision they were promised.
    *
    * A ref, because nothing renders from it and it must survive a re-render
    * without causing one.
@@ -657,7 +658,6 @@ function RegisterFormContent({ variant }: { variant: RegisterFormVariant }) {
       stripeSessionId?: string;
       timeZone: string;
       calculatorRef?: string;
-      acceptsFirstDecisionHandoff?: boolean;
       signupOrigin?: SignupOrigin;
       attribution?: CalculatorLeadAttribution;
     } = { email, password, timeZone: getBrowserTimeZone(), attribution: readCalculatorLeadAttribution() };
@@ -717,9 +717,6 @@ function RegisterFormContent({ variant }: { variant: RegisterFormVariant }) {
         : null);
     if (calculatorRef) {
       registrationData.calculatorRef = calculatorRef;
-      // This page opens the workspace on `firstDecisionPending`, so the server
-      // may skip the code for it. See `acceptsFirstDecisionHandoff` there.
-      registrationData.acceptsFirstDecisionHandoff = true;
     }
 
     // If coming from successful subscription, include tier and session info.
@@ -781,44 +778,38 @@ function RegisterFormContent({ variant }: { variant: RegisterFormVariant }) {
       }
 
       /*
-       * Two server-reported flags, never client-declared:
-       *
-       * - `emailVerified`: an emailed calculator link proved the inbox.
-       * - `firstDecisionPending`: a lead was resolved, the run is being written
-       *   as the first decision, and no code was sent — including when the
-       *   token was only handed to the calculator page (address still
-       *   unverified).
-       *
-       * Either one opens the workspace. Everything else still goes through
-       * `/verify-email`. The no-card flow carries only a fixed attribution
-       * flag; no email or form value enters its URL or analytics payload.
+       * Server-reported, never client-declared: `emailVerified` is true only
+       * when an emailed calculator link proved the inbox, and then
+       * `firstDecisionPending` says that link's run is being written as the
+       * first decision. That signup opens the workspace. Every other signup —
+       * including a run the calculator page handed straight here — goes
+       * through `/verify-email`, and the API refuses it until the code is in.
+       * The no-card flow carries only a fixed attribution flag; no email or
+       * form value enters its URL or analytics payload.
        */
       const alreadyVerified = data.user?.emailVerified === true;
-      const firstDecisionPending = data.firstDecisionPending === true;
 
       /*
-       * Nothing is left to do at the sign-in form once the server skips the
-       * code step: the response above carries a full session, so asking for
-       * the password that was set one field ago is friction, not a check.
-       * Keep the token and open the workspace. Access is still not granted
-       * here — /app re-verifies the token and the subscription on mount and
-       * bounces a session that fails either.
+       * Nothing is left to do at the sign-in form once the address is proved:
+       * the response above carries a full session, so asking for the password
+       * that was set one field ago is friction, not a check. Keep the token and
+       * open the workspace. Access is still not granted here — /app
+       * re-verifies the token and the subscription on mount and bounces a
+       * session that fails either.
        */
-      if (alreadyVerified || firstDecisionPending) {
+      if (alreadyVerified) {
         /*
-         * The server reports this only when it resolved a lead, which is
-         * exactly when it is also writing that run as the account's first
-         * decision — unawaited, after the response above. The sign-in form
-         * used to cover that window; nothing does now, so tell /app to wait
-         * for the decision rather than render an empty workspace over it.
+         * The run is written unawaited, after the response above, and this
+         * arrival can beat it. Tell /app to wait for the decision rather than
+         * render an empty workspace over it. A signup that enters a code first
+         * needs no such note: the decision is long written by then, and /app
+         * opens on the newest one.
          */
-        markFirstDecisionPending();
+        if (data.firstDecisionPending === true) markFirstDecisionPending();
         // The funnel ends here for this account; nothing further will report
         // its completion, and a stale record would follow the tab for hours.
         if (isTrial) {
-          // An emailed link proved the address; a token the page was handed
-          // did not, and is counted as its own route.
-          pushTrialSignupCompleted(alreadyVerified ? 'email_link' : 'calculator_handoff');
+          pushTrialSignupCompleted('email_link');
           completeFreeTrialSignupFlow();
         }
         router.push(DEFAULT_POST_LOGIN_DESTINATION);

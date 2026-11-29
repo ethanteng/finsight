@@ -4,6 +4,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { ChartNoAxesCombined, MessageSquareText, Settings, WalletCards } from 'lucide-react';
 import BetaBadge from './BetaBadge';
+import { useRedirectUnverifiedSession } from '@/lib/email-verification';
 import UpgradeAccountButton, {
   parseUpgradeAction,
   useUpgradeEligibility,
@@ -48,6 +49,9 @@ export default function AuthenticatedPageHeader({
   onLogout,
 }: AuthenticatedPageHeaderProps) {
   const showNavLinks = activePage !== 'admin';
+  // `/app` makes this check as part of its own session check, and admin pages
+  // are operator tooling, as with the upgrade CTA below.
+  useRedirectUnverifiedSession(activePage !== 'app' && activePage !== 'admin');
   // Admin pages are operator tooling; an upgrade CTA there is noise, and asking
   // for the account's billing state to decide that would be a wasted request.
   // A caller that already knows spares one too.

@@ -163,7 +163,7 @@ describe('Coast FIRE calculator', () => {
     expect(readCoastFireSignupContext()?.sourceToken).toBe(REF);
     expect(readCoastFireSignupContext()?.email).toBe('reader@example.com');
     expect(screen.getByRole('heading', { name: 'Taking you to Ask Linc…' })).toBeInTheDocument();
-    expect(screen.getByText(/choose a password and your coast fire plan opens as your first decision/i)).toBeInTheDocument();
+    expect(screen.getByText(/choose a password, enter the code we email you, and your coast fire plan opens as your first decision/i)).toBeInTheDocument();
   });
 
   /*
@@ -215,7 +215,7 @@ describe('Coast FIRE calculator', () => {
 
     expect(await destination()).toContain('/getstarted?source=coast-fire-calculator');
     expect(requested('/auth/calculator-lead')).toBe(true);
-    expect(screen.getByText(/choose a password and your coast fire plan opens as your first decision/i)).toBeInTheDocument();
+    expect(screen.getByText(/choose a password, enter the code we email you, and your coast fire plan opens as your first decision/i)).toBeInTheDocument();
   });
 
   /*
@@ -364,7 +364,7 @@ describe('retirement calculator', () => {
     expect(await destination()).toContain('/getstarted?source=retirement-calculator');
     expect(readRetirementSignupContext()?.sourceToken).toBe(REF);
     expect(screen.getByRole('heading', { name: 'Taking you to Ask Linc…' })).toBeInTheDocument();
-    expect(screen.getByText(/choose a password and your retirement plan opens as your first decision/i)).toBeInTheDocument();
+    expect(screen.getByText(/choose a password, enter the code we email you, and your retirement plan opens as your first decision/i)).toBeInTheDocument();
   });
 
   it('sends an existing account to sign in with the run', async () => {

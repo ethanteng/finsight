@@ -55,8 +55,13 @@ export class MailerLiteSyncService {
 
       const prisma = getPrismaClient();
 
-      // Sync every registered user.
+      // Sync every registered user except a signup still waiting on its
+      // verification code. Registration holds those back from the list until
+      // the code proves the address (see `activateVerifiedSignup` in
+      // auth/routes); syncing them here would undo that a night later. An
+      // account from before the code was required never carries the flag.
       const users = await prisma.user.findMany({
+        where: { emailVerificationPending: false },
         select: {
           id: true,
           email: true,

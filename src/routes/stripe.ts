@@ -3,7 +3,7 @@ import { stripeService } from '../services/stripe';
 import { constructWebhookEvent, resolveCheckoutSessionTier, stripe } from '../config/stripe';
 import { CreateCheckoutSessionRequest, CreatePortalSessionRequest } from '../types/stripe';
 import { getPrismaClient } from '../prisma-client';
-import { requireAuth, requireAuthAllowLapsedSubscription } from '../auth/middleware';
+import { EMAIL_NOT_VERIFIED_CODE, requireAuth, requireAuthAllowLapsedSubscription } from '../auth/middleware';
 import { getDefaultPrice, minorToMajor } from '../config/stripe-pricing';
 import { isGaClientId } from '../analytics/ga-client-id';
 
@@ -297,10 +297,22 @@ router.post('/create-checkout-session', async (req, res) => {
       const prisma = getPrismaClient();
       const user = await prisma.user.findUnique({
         where: { id: authenticatedUserId },
-        select: { id: true, email: true, stripeCustomerId: true }
+        select: { id: true, email: true, stripeCustomerId: true, emailVerificationPending: true }
       });
 
       if (user) {
+        // An account still waiting on its code has its no-card trial waiting
+        // with it, granted when the code is entered. A Checkout minted now and
+        // finished after that would be a second subscription beside the
+        // trial, billed twice — the case the refusal below exists for, arrived
+        // at from the other side.
+        if (user.emailVerificationPending) {
+          return res.status(403).json({
+            error: 'Verify your email address before starting a subscription.',
+            code: EMAIL_NOT_VERIFIED_CODE,
+          });
+        }
+
         // An active or trialing subscription already grants access. Minting
         // another Checkout Session for the same customer creates a *second*
         // subscription beside it (it does not convert the first) — including

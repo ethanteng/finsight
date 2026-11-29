@@ -25,6 +25,7 @@ import {
 } from '@/lib/post-login-redirect';
 import { attachCalculatorLead } from '@/lib/calculator-lead-attach';
 import { markInternalAnalyticsBrowser } from '@/lib/internal-analytics';
+import { VERIFY_EMAIL_SEND_PATH } from '@/lib/email-verification';
 import {
   COAST_FIRE_REF_COOKIE,
   fetchCoastFireSignupContext,
@@ -284,7 +285,13 @@ function LoginFormContent() {
         return;
       }
 
-      let data: { token?: string; user?: { timeZone?: string }; error?: string; operator?: boolean };
+      let data: {
+        token?: string;
+        user?: { timeZone?: string };
+        error?: string;
+        operator?: boolean;
+        emailVerificationPending?: boolean;
+      };
       try {
         data = await res.json();
       } catch {
@@ -363,7 +370,20 @@ function LoginFormContent() {
          * still being written. If it does not attach (a token for another
          * address, an expired lead), signing in carries on as usual.
          */
-        if (calculatorRun && await attachCalculatorLead(data.token, calculatorRun.ref)) {
+        const attachedRun = calculatorRun
+          ? await attachCalculatorLead(data.token, calculatorRun.ref)
+          : false;
+        /*
+         * A signup that never entered its code. Signing in does not get past
+         * it: the workspace would refuse every request, so the session goes to
+         * the code page, which sends a fresh code — the one from registration
+         * has usually expired. Any run attached above waits there too.
+         */
+        if (data.emailVerificationPending === true) {
+          router.push(VERIFY_EMAIL_SEND_PATH);
+          return;
+        }
+        if (attachedRun) {
           router.push(DEFAULT_POST_LOGIN_DESTINATION);
           return;
         }
