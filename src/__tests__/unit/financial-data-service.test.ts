@@ -586,6 +586,70 @@ describe('FinancialDataService investment persistence safeguards', () => {
     expect(result.accounts[0].lastSyncedAt).toBeUndefined();
   });
 
+  // SnapTrade types some Treasuries "Security type is not defined" (Unrecognized
+  // holdings) and sends others with no type at all, which reach the account-name
+  // fallback and become Fixed Income. The CUSIP each one carries as its symbol
+  // says what they all are.
+  it('types every SnapTrade Treasury by its CUSIP, whatever placeholder SnapTrade sent', async () => {
+    (mockPrisma.snapTradeUser.findUnique as any).mockResolvedValue({ userSecret: 'secret' });
+    mockSnapTradeService.getUserAccounts.mockResolvedValue({
+      success: true,
+      data: {
+        accounts: [
+          { id: 'treasury-1', name: 'Treasury Account', type: 'investment', subtype: 'treasury', institution: 'Public', balance: 1500, balanceCurrency: 'USD' },
+          { id: 'brokerage-1', name: 'Brokerage Account', type: 'investment', subtype: 'brokerage', institution: 'Public', balance: 2000, balanceCurrency: 'USD' },
+        ],
+      },
+    });
+    const position = (symbol: string, description: string, type?: string) => ({
+      symbol: { id: `id-${symbol}`, symbol: { symbol, description, ...(type === undefined ? {} : { type: { description: type } }) } },
+      units: 1,
+      price: 500,
+    });
+    mockSnapTradeService.getUserHoldings.mockResolvedValue({
+      success: true,
+      data: [
+        {
+          account: { id: 'treasury-1', name: 'Treasury Account' },
+          balances: [],
+          positions: [
+            position('91282CAB7', 'US Treasury Note', 'Security type is not defined'),
+            position('912797AA5', 'US Treasury Bill', 'Security type is not defined'),
+            position('912810AB4', 'US Treasury Bond'),
+          ],
+        },
+        {
+          // A brokerage would otherwise default an untyped Treasury to Equity,
+          // and leave a declared type and an ordinary ticker alone.
+          account: { id: 'brokerage-1', name: 'Brokerage Account' },
+          balances: [],
+          positions: [
+            position('912828AB6', 'US Treasury Note'),
+            position('AAPL', 'Apple Inc', 'Common Stock'),
+            position('912909108', 'United States Steel', 'Security type is not defined'),
+          ],
+        },
+      ],
+    });
+    mockSnapTradeService.getUserActivities.mockResolvedValue({ success: true, data: { activities: [] } });
+
+    const service = new FinancialDataService();
+    const result = await (service as any).fetchSnapTradeData('user-123', { includeInvestments: true });
+
+    const typeBySymbol = Object.fromEntries(
+      result.holdings.map((holding: any) => [holding.ticker_symbol, holding.security_type]),
+    );
+    expect(typeBySymbol).toEqual({
+      '91282CAB7': 'Fixed Income',
+      '912797AA5': 'Fixed Income',
+      '912810AB4': 'Fixed Income',
+      '912828AB6': 'Fixed Income',
+      AAPL: 'Equity',
+      // U.S. Steel's issuer number starts 912 too; it is not a Treasury.
+      '912909108': 'Unrecognized holdings',
+    });
+  });
+
   it('preserves SnapTrade provider timestamps and stable activity IDs', async () => {
     (mockPrisma.snapTradeUser.findUnique as any).mockResolvedValue({ userSecret: 'secret' });
     mockSnapTradeService.getUserAccounts.mockResolvedValue({

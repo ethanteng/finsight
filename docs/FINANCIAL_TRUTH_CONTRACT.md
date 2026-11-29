@@ -122,6 +122,10 @@ Two allocation buckets describe missing information and must not be merged, beca
 opposite problems with different remedies. `Not itemized` is value an account reports that no holding
 explains -- money with no security behind it, resolvable only by the provider. `Unrecognized holdings`
 is a security we do hold whose asset class we could not resolve -- resolvable by better metadata.
+A US Treasury is never one: a provider that leaves it untyped still identifies it by its CUSIP, whose
+issuer number is the Treasury's own, so ingestion types it Fixed Income from that identifier before any
+name- or account-based inference runs (`assetTypeFromTreasuryCusip` in `src/services/asset-class.ts`).
+A type the provider did state is never overridden.
 A target-date fund is neither: it is a declared blend, recognized from its own label rather than from
 a provider type. Heuristic recognition produces an identity (`provider`, `series`, and `vintage`) but
 never an allocation. A separate lookup accepts only that identity and models it only when a dated

@@ -1,4 +1,6 @@
 import { classifyAccount } from '../../services/account-classifier';
+import { normalizeAssetType } from '../../services/asset-class';
+import { buildCanonicalInvestmentPortfolio } from '../../services/canonical-financial-snapshot';
 import {
   mapPublicAccount,
   publicAccountKind,
@@ -134,6 +136,72 @@ describe('mapping Public accounts', () => {
       security_type: 'EQUITY',
       ticker_symbol: 'AAPL',
     }]);
+  });
+
+  // Tax lots, the only read Public serves for Treasury and Bond accounts, carry
+  // no instrument type. Every Treasury used to arrive untyped and be counted as
+  // Unrecognized holdings; the account's product says what they are.
+  describe('positions read without an instrument type', () => {
+    const untyped = (symbol: string, currentValue: number) => ({
+      symbol, name: `UST ${symbol}`, instrumentType: null, quantity: 1000, currentValue, lastPrice: currentValue / 1000,
+    });
+
+    it.each([
+      ['TREASURY', 'TREASURY'],
+      ['BOND_ACCOUNT', 'BOND'],
+    ])('types a %s position as %s', (accountType, expected) => {
+      const holdings = mapPublicHoldings(
+        portfolio({ accountType, positions: [untyped('91282CAB7', 10000)] }),
+        OBSERVED_AT,
+      );
+
+      expect(holdings[0].security_type).toBe(expected);
+      expect(normalizeAssetType(holdings[0].security_type)).toBe('Fixed Income');
+    });
+
+    it("keeps the position's own type when it has one", () => {
+      const holdings = mapPublicHoldings(
+        portfolio({
+          accountType: 'TREASURY',
+          positions: [{ ...untyped('X', 100), instrumentType: 'EQUITY' }],
+        }),
+        OBSERVED_AT,
+      );
+
+      expect(holdings[0].security_type).toBe('EQUITY');
+    });
+
+    it.each(['BROKERAGE', 'ROTH_IRA', 'TRADITIONAL_IRA', null])(
+      'leaves an untyped position in a %s account untyped',
+      accountType => {
+        const holdings = mapPublicHoldings(
+          portfolio({ accountType, positions: [untyped('X', 100)] }),
+          OBSERVED_AT,
+        );
+
+        expect(holdings[0].security_type).toBeUndefined();
+      },
+    );
+
+    it('counts a tax-lot Treasury account entirely as fixed income', () => {
+      const treasury = portfolio({
+        accountType: 'TREASURY',
+        totalAccountValue: 10000 + 5000 + 2500,
+        cash: null,
+        valuedFromTaxLots: true,
+        positions: [untyped('91282CAB7', 10000), untyped('91282CAC5', 5000), untyped('912810AB4', 2500)],
+      });
+
+      const result = buildCanonicalInvestmentPortfolio(
+        mapPublicHoldings(treasury, OBSERVED_AT),
+        [],
+        [mapPublicAccount(treasury, OBSERVED_AT)],
+      );
+
+      expect(result.assetAllocation).toEqual([
+        { type: 'Fixed Income', value: 10000 + 5000 + 2500, percentage: 100 },
+      ]);
+    });
   });
 
   it('skips a position with neither a symbol nor a name', () => {

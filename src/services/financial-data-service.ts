@@ -20,7 +20,7 @@ import { supersedeSnapTradePublicAccounts } from './public-api/supersede-snaptra
 import type { CanonicalInvestmentPortfolio } from './canonical-financial-snapshot';
 import { loadPersistedPlaidData } from './financial-source-persistence';
 import { isNonPlaidAccountId } from './plaid-account-scope';
-import { normalizeAssetType, resolveAssetTypeWithHeuristics } from './asset-class';
+import { assetTypeFromTreasuryCusip, normalizeAssetType, resolveAssetTypeWithHeuristics } from './asset-class';
 import {
   fetchAllPlaidTransactions,
   fetchAllPlaidInvestmentTransactions,
@@ -1288,7 +1288,10 @@ export class FinancialDataService {
                     quantity: holding.quantity,
                     iso_currency_code: holding.iso_currency_code,
                     security_name: security?.name || 'Unknown Security',
-                    security_type: normalizeAssetType(security?.type || (holding as any).security_type),
+                    security_type: assetTypeFromTreasuryCusip(
+                      security?.type || (holding as any).security_type,
+                      [security?.cusip, security?.ticker_symbol],
+                    ) ?? normalizeAssetType(security?.type || (holding as any).security_type),
                     ticker_symbol: security?.ticker_symbol || undefined
                   });
                 }
@@ -1800,9 +1803,20 @@ export class FinancialDataService {
                   totalPositionsProcessed++;
                   // ✅ Get security type from SnapTrade API (correct path: position.symbol.symbol.type.description)
                   let securityType = position.symbol?.symbol?.type?.description || position.symbol?.type?.description;
-                  
-                  // If type not provided, infer from account name and security details
-                  if (!securityType || securityType === 'Unknown') {
+                  // A Treasury SnapTrade cannot type still carries its CUSIP as its
+                  // symbol, which identifies it outright. Checked before the
+                  // name-based inference below, which would call it Equity in a
+                  // brokerage account and never runs at all for a placeholder
+                  // type such as "Security type is not defined".
+                  const treasuryType = assetTypeFromTreasuryCusip(securityType, [
+                    position.symbol?.symbol?.symbol,
+                    position.symbol?.symbol?.raw_symbol,
+                  ]);
+
+                  if (treasuryType) {
+                    securityType = treasuryType;
+                  } else if (!securityType || securityType === 'Unknown') {
+                    // If type not provided, infer from account name and security details
                     const accountName = (accountHolding.account?.name || '').toLowerCase();
                     const securityName = (position.symbol?.symbol?.description || position.symbol?.description || '').toLowerCase();
                     const ticker = (position.symbol?.symbol?.symbol || position.symbol?.symbol || '').toUpperCase();

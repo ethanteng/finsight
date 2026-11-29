@@ -328,9 +328,10 @@ export async function getTaxLotHoldings(
     bySymbol.set(key, {
       symbol,
       name,
-      // Tax lots do not carry a security type. Left null rather than guessed:
-      // asset-class inference already has a documented path for an unresolved
-      // type, and inventing one here would launder a guess into that pipeline.
+      // Tax lots do not carry a security type, and this reader does not know the
+      // account's, so it stays null here. `mapPublicHoldings` fills it from the
+      // account's product (a Treasury Account holds Treasuries) and from nothing
+      // else: guessing from the name would launder a guess into classification.
       instrumentType: null,
       quantity,
       currentValue,
