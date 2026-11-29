@@ -5,6 +5,7 @@ import {
   mapPublicAccount,
   publicAccountKind,
   mapPublicHoldings,
+  mapPublicTreasuryBillsHolding,
   publicAccountBalance,
   publicAccountLabel,
   publicAccountSubtype,
@@ -213,5 +214,68 @@ describe('mapping Public accounts', () => {
     );
 
     expect(holdings).toEqual([]);
+  });
+});
+
+// Public's Treasury bills are held at Jiko Securities. `portfolio/v2` counts them
+// in the account total and names them only in its equity breakdown, so without
+// this they were the unexplained remainder shown as Not itemized.
+describe('Public Treasury bills balance', () => {
+  const etf = { symbol: 'VTI', name: 'Total Market ETF', instrumentType: 'EQUITY', quantity: 20, currentValue: 6_000, lastPrice: 300 };
+  const brokerage = (overrides: Partial<PublicPortfolio> = {}) => portfolio({
+    accountId: 'brk',
+    accountType: 'BROKERAGE',
+    totalAccountValue: 10_000,
+    cash: 0,
+    positions: [etf],
+    equity: [{ type: 'STOCK', value: 6_000 }, { type: 'JIKO_ACCOUNT', value: 4_000 }],
+    ...overrides,
+  });
+
+  it('lists the bills as a Treasury holding', () => {
+    expect(mapPublicTreasuryBillsHolding(brokerage(), OBSERVED_AT)).toEqual([{
+      id: 'public-brk|public-JIKO_ACCOUNT',
+      account_id: 'public-brk',
+      security_id: 'public-JIKO_ACCOUNT',
+      institution_value: 4_000,
+      institution_price: null,
+      institution_price_as_of: OBSERVED_AT,
+      cost_basis: null,
+      quantity: null,
+      iso_currency_code: 'USD',
+      security_name: 'Treasury Bills',
+      security_type: 'TREASURY',
+    }]);
+  });
+
+  it.each<[string, Partial<PublicPortfolio>]>([
+    ['there is no JIKO_ACCOUNT line', { equity: [{ type: 'STOCK', value: 6_000 }] }],
+    ['the line has no value', { equity: [{ type: 'JIKO_ACCOUNT', value: null }] }],
+    ['the line is zero', { equity: [{ type: 'JIKO_ACCOUNT', value: 0 }] }],
+    ['the read had no breakdown', { equity: undefined }],
+    ['there is no reported total', { totalAccountValue: null }],
+    // Public listing the bills as a position too, or counting them in `cash`,
+    // leaves no room for them: adding them would count them twice.
+    ['the positions already explain the total', {
+      positions: [etf, { symbol: '912797AA5', name: 'T-Bill', instrumentType: 'TREASURY', quantity: 4_000, currentValue: 4_000, lastPrice: 1 }],
+    }],
+    ['cash already explains the total', { cash: 4_000 }],
+  ])('adds nothing when %s', (_case, overrides) => {
+    expect(mapPublicTreasuryBillsHolding(brokerage(overrides), OBSERVED_AT)).toEqual([]);
+  });
+
+  it('counts the bills as fixed income and leaves nothing unitemized', () => {
+    const account = brokerage();
+    const result = buildCanonicalInvestmentPortfolio(
+      [...mapPublicHoldings(account, OBSERVED_AT), ...mapPublicTreasuryBillsHolding(account, OBSERVED_AT)],
+      [],
+      [mapPublicAccount(account, OBSERVED_AT)],
+    );
+
+    expect(result.assetAllocation).toEqual([
+      { type: 'Equity', value: 6_000, percentage: 60 },
+      { type: 'Fixed Income', value: 4_000, percentage: 40 },
+    ]);
+    expect(result.totalValue).toBe(10_000);
   });
 });

@@ -145,6 +145,37 @@ describe('Public API client', () => {
     });
   });
 
+  // Public's Treasury bills are never positions; their value is named only in
+  // this breakdown, so it has to survive the parse.
+  it('keeps the equity breakdown, coercing values and dropping untyped lines', async () => {
+    fetchMock.mockResolvedValue(ok({
+      accountId: 'a1',
+      accountType: 'BROKERAGE',
+      totalAccountValue: '10000',
+      positions: [],
+      equity: [
+        { type: 'STOCK', value: '6000', percentageOfPortfolio: '60' },
+        { type: 'jiko_account', value: '4000.50' },
+        { type: 'CASH' },
+        { value: '1' },
+      ],
+    }));
+
+    const portfolio = await getPortfolio('tok', 'a1');
+
+    expect(portfolio.equity).toEqual([
+      { type: 'STOCK', value: 6000 },
+      { type: 'JIKO_ACCOUNT', value: 4000.5 },
+      { type: 'CASH', value: null },
+    ]);
+  });
+
+  it('reads a missing equity breakdown as empty', async () => {
+    fetchMock.mockResolvedValue(ok({ accountId: 'a1', accountType: 'BROKERAGE', positions: [] }));
+
+    expect((await getPortfolio('tok', 'a1')).equity).toEqual([]);
+  });
+
   // A missing value must stay null. Coercing it to 0 would publish a confident
   // zero balance for an account we simply could not read -- the same class of
   // error as the SnapTrade path this integration works around.

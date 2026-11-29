@@ -142,6 +142,27 @@ describe('fetchPublicData observation gating', () => {
     expect(recordFailureMock).not.toHaveBeenCalled();
   });
 
+  it('emits a brokerage Treasury bills balance beside its positions', async () => {
+    listAccountsMock.mockResolvedValue([{ accountId: 'brk', accountType: 'BROKERAGE' }]);
+    getPortfolioMock.mockResolvedValue({
+      accountId: 'brk',
+      accountType: 'BROKERAGE',
+      totalAccountValue: 10_000,
+      cash: 0,
+      positions: [
+        { symbol: 'VTI', name: 'Total Market ETF', instrumentType: 'EQUITY', quantity: 20, currentValue: 6_000, lastPrice: 300 },
+      ],
+      equity: [{ type: 'STOCK', value: 6_000 }, { type: 'JIKO_ACCOUNT', value: 4_000 }],
+    });
+
+    const result = await fetchPublicData('user-1');
+
+    expect(result?.holdings).toEqual([
+      expect.objectContaining({ security_id: 'public-VTI', institution_value: 6_000 }),
+      expect.objectContaining({ security_id: 'public-JIKO_ACCOUNT', institution_value: 4_000, security_type: 'TREASURY' }),
+    ]);
+  });
+
   // High Yield Cash is valued from the account balance. Emitting its positions
   // as investment holdings would double-count the same dollars.
   it('does not emit holdings for High Yield Cash accounts', async () => {

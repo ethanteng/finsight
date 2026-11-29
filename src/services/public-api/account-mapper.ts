@@ -251,3 +251,58 @@ export function mapPublicHoldings(portfolio: PublicPortfolio, observedAt: string
       };
     });
 }
+
+/** Half a cent: anything closer is the same figure summed in another order. */
+const SAME_FIGURE_TOLERANCE = 0.005;
+
+/**
+ * Public's Treasury bills balance, as a holding.
+ *
+ * Public's T-bill product is held at Jiko Securities, so `portfolio/v2` never
+ * lists the bills as positions: it counts their value in `totalAccountValue`
+ * and names it only in the `equity` breakdown, as `JIKO_ACCOUNT`. Left there,
+ * that value is a balance no position explains and is shown as Not itemized,
+ * when Public has in fact said what it is. Typed `TREASURY`, the instrument type
+ * Public gives a Treasury position, so it counts as Fixed Income like any other
+ * bill. Public's Treasury bills page shows the product's own small cash
+ * remainder inside the same figure; it is not split out.
+ *
+ * Added only when the reported total has room for it after the listed positions
+ * and cash. If Public ever lists the bills as positions too, or folds them into
+ * `cash`, the room is gone and nothing is added -- the bills are never counted
+ * twice. With no reported total there is nothing for them to be part of, so
+ * nothing is added then either.
+ */
+export function mapPublicTreasuryBillsHolding(
+  portfolio: PublicPortfolio,
+  observedAt: string,
+): MappedPublicHolding[] {
+  const billsValue = (portfolio.equity || [])
+    .filter(entry => entry.type === 'JIKO_ACCOUNT')
+    .reduce((sum, entry) => sum + (entry.value ?? 0), 0);
+  if (!(billsValue > 0) || portfolio.totalAccountValue === null) return [];
+
+  const listedValue = portfolio.positions.reduce(
+    (sum, position) => sum + (position.currentValue ?? 0),
+    0,
+  ) + (portfolio.cash ?? 0);
+  const unexplained = portfolio.totalAccountValue - listedValue;
+  if (unexplained + SAME_FIGURE_TOLERANCE < billsValue) return [];
+
+  const accountId = publicAccountId(portfolio.accountId);
+  const securityId = 'public-JIKO_ACCOUNT';
+  return [{
+    id: `${accountId}|${securityId}`,
+    account_id: accountId,
+    security_id: securityId,
+    institution_value: billsValue,
+    // A balance, not a priced position: Public reports no price or unit count.
+    institution_price: null,
+    institution_price_as_of: observedAt,
+    cost_basis: null,
+    quantity: null,
+    iso_currency_code: 'USD',
+    security_name: 'Treasury Bills',
+    security_type: 'TREASURY',
+  }];
+}

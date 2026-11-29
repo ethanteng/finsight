@@ -11,6 +11,7 @@ import { withExpectedProviderStatuses } from '../../observability/external-provi
 import {
   mapPublicAccount,
   mapPublicHoldings,
+  mapPublicTreasuryBillsHolding,
   publicAccountId,
   publicAccountKind,
   publicAccountLabel,
@@ -232,7 +233,11 @@ export async function fetchPublicData(userId: string): Promise<PublicFetchResult
       // positions into the investment portfolio would double-count the same
       // dollars in totalCash and totalInvestments.
       if (publicAccountKind(summary.accountType) !== 'depository') {
-        holdings.push(...mapPublicHoldings(portfolio, publicObservationTime(portfolio, observedAt)));
+        const holdingsObservedAt = publicObservationTime(portfolio, observedAt);
+        holdings.push(
+          ...mapPublicHoldings(portfolio, holdingsObservedAt),
+          ...mapPublicTreasuryBillsHolding(portfolio, holdingsObservedAt),
+        );
       }
     } else {
       const message = errorMessage(result.reason);

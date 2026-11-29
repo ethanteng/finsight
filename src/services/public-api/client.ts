@@ -63,6 +63,15 @@ export interface PublicPosition {
   lastPrice: number | null;
 }
 
+/**
+ * One line of `portfolio/v2`'s `equity` breakdown: the account's value by asset
+ * category (`CASH`, `JIKO_ACCOUNT`, `STOCK`, `BONDS`, ... in Public's SDK).
+ */
+export interface PublicEquityEntry {
+  type: string;
+  value: number | null;
+}
+
 export interface PublicPortfolio {
   accountId: string;
   accountType: PublicAccountType | string | null;
@@ -70,6 +79,14 @@ export interface PublicPortfolio {
   totalAccountValue: number | null;
   cash: number | null;
   positions: PublicPosition[];
+  /**
+   * The account's value by category, as `portfolio/v2` reports it. Kept because
+   * one category is never a position: Public's Treasury bills product is held at
+   * Jiko Securities, so its balance is counted in `totalAccountValue` and shown
+   * only here, as `JIKO_ACCOUNT`. Absent for a tax-lot read, which has no
+   * breakdown.
+   */
+  equity?: PublicEquityEntry[];
   /**
    * True when the value came from tax lots because `portfolio/v2` would not
    * serve this account. A derived sum of positions rather than a reported
@@ -255,12 +272,20 @@ export async function getPortfolio(accessToken: string, accountId: string): Prom
       lastPrice: numberOrNull(position?.lastPrice?.lastPrice ?? position?.lastPrice),
     }));
 
+  const equity: PublicEquityEntry[] = (Array.isArray(payload?.equity) ? payload.equity : [])
+    .map((entry: any) => ({
+      type: (stringOrNull(entry?.type) || '').trim().toUpperCase(),
+      value: numberOrNull(entry?.value),
+    }))
+    .filter((entry: PublicEquityEntry) => entry.type.length > 0);
+
   return {
     accountId: stringOrNull(payload?.accountId) || accountId,
     accountType: stringOrNull(payload?.accountType),
     totalAccountValue: numberOrNull(payload?.totalAccountValue),
     cash: numberOrNull(payload?.cash),
     positions,
+    equity,
   };
 }
 
