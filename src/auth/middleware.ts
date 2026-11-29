@@ -19,7 +19,17 @@ interface AuthenticateOptions {
   // lapses: a locked-out user cannot pay to come back if every authenticated
   // route rejects them first.
   allowLapsedSubscription?: boolean;
+  // The verification endpoints themselves, and the few an account must reach
+  // before it is verified. Everything else refuses an unverified address.
+  allowUnverifiedEmail?: boolean;
 }
+
+/**
+ * The refusal an unverified account gets from every route that does not opt
+ * out. 403 rather than 401: the session is valid, and the pages that send a
+ * 401 to sign-in would loop an unverified visitor through it forever.
+ */
+export const EMAIL_NOT_VERIFIED_CODE = 'EMAIL_NOT_VERIFIED';
 
 export async function authenticateUser(
   req: AuthenticatedRequest,
@@ -27,6 +37,22 @@ export async function authenticateUser(
   next: NextFunction
 ): Promise<void> {
   await authenticate(req, res, next, {});
+}
+
+/**
+ * Authenticate an account whether or not its address is verified.
+ *
+ * Mount this only where an unverified account has to get through: reading its
+ * own profile, sending and checking the code, signing out, and attaching a
+ * calculator run at sign-in (which writes the run; the account still has to
+ * verify to open it).
+ */
+export async function authenticateUserAllowUnverifiedEmail(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  await authenticate(req, res, next, { allowUnverifiedEmail: true });
 }
 
 async function authenticate(
@@ -83,6 +109,17 @@ async function authenticate(
       return;
     }
 
+    // Every signup proves its address by code (or by an emailed calculator
+    // link) before the workspace opens. This is what makes that step required
+    // rather than a page a visitor can navigate past.
+    if (!user.emailVerified && !options.allowUnverifiedEmail) {
+      res.status(403).json({
+        error: 'Verify your email address to continue.',
+        code: EMAIL_NOT_VERIFIED_CODE,
+      });
+      return;
+    }
+
     // Attach user to request
     req.user = {
       id: payload.userId,
@@ -125,7 +162,10 @@ export async function requireAuthAllowLapsedSubscription(
   next: NextFunction
 ): Promise<void> {
   console.log('🔒 requireAuthAllowLapsedSubscription called');
-  await authenticate(req, res, next, { allowLapsedSubscription: true });
+  // Billing stays reachable for an unverified address too, for the same reason
+  // it stays reachable for a lapsed one: managing what you pay for must never
+  // sit behind another step.
+  await authenticate(req, res, next, { allowLapsedSubscription: true, allowUnverifiedEmail: true });
 }
 
 export function optionalAuth(
