@@ -571,4 +571,36 @@ describe('reading a Treasury line that arrived without a CUSIP', () => {
     expect(mapping.nominalBondsValue).toBe(0);
     expect(mapping.holdingExposures[0].method).toBe('provider');
   });
+
+  it('models a Treasury bills balance with no CUSIP as cash, not the ten-year series', async () => {
+    // Public's Jiko T-bill product is one holding of this shape: a balance,
+    // no ticker, no security record for an auction lookup.
+    const holding = {
+      security_id: 'public-JIKO_ACCOUNT',
+      security_name: 'Treasury Bills',
+      security_type: 'TREASURY',
+      institution_value: 4_000,
+      quantity: null,
+    } as any;
+
+    const mapping = await mapPortfolioToAssetBasket([holding], [], 4_000);
+
+    expect(mapping.cashValue).toBe(4_000);
+    expect(mapping.nominalBondsValue).toBe(0);
+    expect(mapping.holdingExposures[0].method).toBe('provider');
+  });
+
+  it('still models a treasury note with no auction record as nominal bonds', async () => {
+    const holding = {
+      security_id: 's1',
+      security_name: 'US Treasury Note',
+      security_type: 'TREASURY',
+      institution_value: 4_000,
+    } as any;
+
+    const mapping = await mapPortfolioToAssetBasket([holding], [], 4_000);
+
+    expect(mapping.nominalBondsValue).toBe(4_000);
+    expect(mapping.cashValue).toBe(0);
+  });
 });
