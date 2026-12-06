@@ -19,7 +19,7 @@
  * are not results, and they are what makes the message recognisably theirs.
  */
 
-import { createEmailHtml } from './templates';
+import { createEmailHtml, escapeHtml } from './templates';
 
 export type ReadyCalculator = 'coast_fire' | 'retirement';
 
@@ -61,15 +61,6 @@ const NEXT_STEP =
 
 const EXISTING_ACCOUNT_NEXT_STEP =
   'Sign in to your Ask Linc account and your run opens there as a new decision.';
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 export function buildCalculatorReadyEmail(options: CalculatorReadyEmailOptions): CalculatorReadyEmail {
   const copy = COPY[options.calculator];

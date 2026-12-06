@@ -117,10 +117,12 @@ async function sendTestEmail(type, email) {
         const originalAdminEmails = process.env.ADMIN_EMAILS;
         process.env.ADMIN_EMAILS = email;
         const { sendContactEmail } = require('../dist/auth/resend-email');
-        success = await sendContactEmail(
-          'fake-sender@example.com',
-          'This is a test contact form message.\n\nSent by the send-test-email script to preview the contact form email template.'
-        );
+        success = await sendContactEmail({
+          email: 'fake-sender@example.com',
+          name: 'Test User',
+          topic: 'Product question',
+          message: 'This is a test contact form message.\n\nSent by the send-test-email script to preview the contact form email template.',
+        });
         if (originalAdminEmails !== undefined) {
           process.env.ADMIN_EMAILS = originalAdminEmails;
         }

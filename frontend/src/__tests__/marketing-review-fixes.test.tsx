@@ -379,46 +379,112 @@ describe("marketing review fixes", () => {
     expect(css).toMatch(/@media \(max-width: 760px\)[\s\S]*\.integration-inventory-section \.coverage-grid \{[\s\S]*grid-template-columns: 1fr/);
   });
 
-  it("submits the redesigned contact form through the existing API", async () => {
-    const user = userEvent.setup();
-    (global.fetch as jest.Mock).mockResolvedValue({ ok: true });
-
-    render(<MarketingContactForm />);
-    await user.type(screen.getByLabelText("FIRST NAME"), "Ethan");
-    await user.type(screen.getByLabelText("EMAIL"), "ethan@example.com");
-    await user.selectOptions(screen.getByLabelText("WHAT CAN WE HELP WITH?"), "Technical support");
-    await user.type(screen.getByLabelText("MESSAGE"), "The app is not loading for me.");
-    await user.click(screen.getByRole("button", { name: /send message/i }));
-
-    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
-    const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
-    const payload = JSON.parse(options.body);
-
-    expect(url).toBe("http://localhost:3000/auth/contact");
-    expect(options).toMatchObject({
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-    });
-    expect(payload).toEqual({
-      email: "ethan@example.com",
-      message: "Name: Ethan\nTopic: Technical support\n\nThe app is not loading for me.",
-    });
-    expect(await screen.findByRole("status")).toHaveTextContent("Thanks for reaching out.");
-  });
-
-  it("shows API failures without discarding the form", async () => {
-    const user = userEvent.setup();
-    (global.fetch as jest.Mock).mockResolvedValue({
-      ok: false,
-      json: jest.fn().mockResolvedValue({ error: "Failed to send contact message" }),
+  describe("contact form", () => {
+    // The send button is held until the form has been up as long as a person
+    // needs, so these tests move a fake clock rather than wait for real.
+    beforeEach(() => {
+      jest.useFakeTimers();
     });
 
-    render(<MarketingContactForm />);
-    await user.type(screen.getByLabelText("EMAIL"), "ethan@example.com");
-    await user.type(screen.getByLabelText("MESSAGE"), "Please help with my account.");
-    await user.click(screen.getByRole("button", { name: /send message/i }));
+    afterEach(() => {
+      jest.useRealTimers();
+    });
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to send contact message");
-    expect(screen.getByLabelText("MESSAGE")).toHaveValue("Please help with my account.");
+    const setupUser = () => userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    const sendButton = () => screen.getByRole("button", { name: /send message/i });
+    const letFormSettle = () => act(() => {
+      jest.advanceTimersByTime(3_500);
+    });
+
+    it("submits the redesigned contact form through the existing API", async () => {
+      const user = setupUser();
+      (global.fetch as jest.Mock).mockResolvedValue({ ok: true });
+
+      render(<MarketingContactForm />);
+      await user.type(screen.getByLabelText("FIRST NAME"), "Ethan");
+      await user.type(screen.getByLabelText("EMAIL"), "ethan@example.com");
+      await user.selectOptions(screen.getByLabelText("WHAT CAN WE HELP WITH?"), "Technical support");
+      await user.type(screen.getByLabelText("MESSAGE"), "The app is not loading for me.");
+      letFormSettle();
+      await user.click(sendButton());
+
+      await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
+      const [url, options] = (global.fetch as jest.Mock).mock.calls[0];
+      const payload = JSON.parse(options.body);
+
+      expect(url).toBe("http://localhost:3000/auth/contact");
+      expect(options).toMatchObject({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      expect(payload).toEqual({
+        email: "ethan@example.com",
+        name: "Ethan",
+        topic: "Technical support",
+        message: "The app is not loading for me.",
+        website: "",
+        elapsedMs: expect.any(Number),
+      });
+      // At or above the server's 3-second floor, so a person is never discarded.
+      expect(payload.elapsedMs).toBeGreaterThanOrEqual(3_000);
+      expect(await screen.findByRole("status")).toHaveTextContent("Thanks for reaching out.");
+    });
+
+    it("holds the send button until a person could have filled the form, again after sending", async () => {
+      const user = setupUser();
+      (global.fetch as jest.Mock).mockResolvedValue({ ok: true });
+
+      render(<MarketingContactForm />);
+      expect(sendButton()).toBeDisabled();
+      act(() => {
+        jest.advanceTimersByTime(3_000);
+      });
+      expect(sendButton()).toBeDisabled();
+      act(() => {
+        jest.advanceTimersByTime(500);
+      });
+      expect(sendButton()).toBeEnabled();
+
+      await user.type(screen.getByLabelText("EMAIL"), "ethan@example.com");
+      await user.type(screen.getByLabelText("MESSAGE"), "Please help with my account.");
+      await user.click(sendButton());
+      await user.click(await screen.findByRole("button", { name: "Send another message" }));
+
+      expect(sendButton()).toBeDisabled();
+      letFormSettle();
+      expect(sendButton()).toBeEnabled();
+    });
+
+    it("keeps the spam honeypot out of sight, out of the tab order and away from autofill", () => {
+      const { container } = render(<MarketingContactForm />);
+      const trap = container.querySelector<HTMLInputElement>('input[name="website"]');
+
+      expect(trap).not.toBeNull();
+      expect(trap).toHaveAttribute("tabindex", "-1");
+      expect(trap).toHaveAttribute("autocomplete", "off");
+      expect(trap).toHaveAttribute("data-1p-ignore");
+      expect(trap).toHaveAttribute("data-lpignore", "true");
+      expect(trap).toHaveAttribute("data-bwignore");
+      expect(trap?.closest(".contact-form-trap")).toHaveAttribute("aria-hidden", "true");
+      expect(trap?.closest(".contact-form-trap")).not.toHaveTextContent(/website/i);
+      expect(screen.queryByRole("textbox", { name: /website/i })).toBeNull();
+    });
+
+    it("shows API failures without discarding the form", async () => {
+      const user = setupUser();
+      (global.fetch as jest.Mock).mockResolvedValue({
+        ok: false,
+        json: jest.fn().mockResolvedValue({ error: "Failed to send contact message" }),
+      });
+
+      render(<MarketingContactForm />);
+      await user.type(screen.getByLabelText("EMAIL"), "ethan@example.com");
+      await user.type(screen.getByLabelText("MESSAGE"), "Please help with my account.");
+      letFormSettle();
+      await user.click(sendButton());
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("Failed to send contact message");
+      expect(screen.getByLabelText("MESSAGE")).toHaveValue("Please help with my account.");
+    });
   });
 });

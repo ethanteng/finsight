@@ -1,6 +1,7 @@
 import { Resend } from 'resend';
 import crypto from 'crypto';
-import { createEmailHtml, getBaseUrl } from '../email/templates';
+import { createEmailHtml, escapeHtml, getBaseUrl } from '../email/templates';
+import type { ContactSubmission } from './contact-form';
 import { buildCalculatorReadyEmail, type CalculatorReadyEmailOptions } from '../email/calculator-ready';
 
 // Initialize Resend client function
@@ -168,10 +169,8 @@ export async function sendPasswordResetEmail(
 }
 
 // Send contact form email to admins
-export async function sendContactEmail(
-  userEmail: string,
-  message: string
-): Promise<boolean> {
+export async function sendContactEmail(submission: ContactSubmission): Promise<boolean> {
+  const { email: userEmail, name, topic, message } = submission;
   try {
     const adminEmails =
       process.env.ADMIN_EMAILS?.split(',')
@@ -198,10 +197,12 @@ export async function sendContactEmail(
       </div>
 
       <div class="message-block">
-        <p style="color: #4b5563; margin-bottom: 10px;"><strong>From:</strong> ${userEmail}</p>
+        <p style="color: #4b5563; margin-bottom: 10px;"><strong>From:</strong> ${escapeHtml(userEmail)}</p>
+        ${name ? `<p style="color: #4b5563; margin-bottom: 10px;"><strong>Name:</strong> ${escapeHtml(name)}</p>` : ''}
+        ${topic ? `<p style="color: #4b5563; margin-bottom: 10px;"><strong>Topic:</strong> ${escapeHtml(topic)}</p>` : ''}
         <p style="color: #4b5563; margin-bottom: 10px;"><strong>Date:</strong> ${new Date().toLocaleString()}</p>
         <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 15px 0;">
-        <p style="color: #1a1a1a; line-height: 1.6; white-space: pre-wrap;">${message}</p>
+        <p style="color: #1a1a1a; line-height: 1.6; white-space: pre-wrap;">${escapeHtml(message)}</p>
       </div>
 
       <div class="button-wrap" style="margin: 28px 0; text-align: center;">
