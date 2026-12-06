@@ -82,12 +82,19 @@ export function screenContactSubmission(body: unknown): ContactScreening {
   }
 
   const name = optionalText(fields.name);
-  if (name === undefined || (name !== null && name.length > CONTACT_NAME_MAX_LENGTH)) {
+  const topic = optionalText(fields.topic);
+  // The form only ever sends text here, so anything else came from somewhere
+  // that is not the current form.
+  if (name === undefined || topic === undefined) {
+    return { outcome: 'reject', error: 'Please refresh the page and try again.' };
+  }
+  if (name !== null && name.length > CONTACT_NAME_MAX_LENGTH) {
     return { outcome: 'reject', error: `Name is too long (maximum ${CONTACT_NAME_MAX_LENGTH} characters)` };
   }
-  const topic = optionalText(fields.topic);
-  if (topic === undefined || (topic !== null && topic.length > CONTACT_TOPIC_MAX_LENGTH)) {
-    return { outcome: 'reject', error: 'Please choose a topic from the list.' };
+  // Free text up to a length, not an allowlist: the topics are the page's to
+  // change, and the email escapes whatever arrives.
+  if (topic !== null && topic.length > CONTACT_TOPIC_MAX_LENGTH) {
+    return { outcome: 'reject', error: `Topic is too long (maximum ${CONTACT_TOPIC_MAX_LENGTH} characters)` };
   }
 
   if (message.length < CONTACT_MESSAGE_MIN_LENGTH) {

@@ -138,6 +138,22 @@ describe('POST /auth/contact', () => {
     expect(sendContactEmail).not.toHaveBeenCalled();
   });
 
+  it('says what is wrong with a name or topic, and asks a non-form client to refresh', async () => {
+    const app = buildApp();
+
+    const longName = await request(app).post('/auth/contact').send({ ...person, name: 'n'.repeat(101) });
+    const longTopic = await request(app).post('/auth/contact').send({ ...person, topic: 't'.repeat(101) });
+    const objectTopic = await request(app).post('/auth/contact').send({ ...person, topic: { pick: 1 } });
+
+    expect(longName.status).toBe(400);
+    expect(longName.body.error).toMatch(/Name is too long/);
+    expect(longTopic.status).toBe(400);
+    expect(longTopic.body.error).toMatch(/Topic is too long/);
+    expect(objectTopic.status).toBe(400);
+    expect(objectTopic.body.error).toMatch(/refresh/i);
+    expect(sendContactEmail).not.toHaveBeenCalled();
+  });
+
   it('limits how many messages one address can send in an hour', async () => {
     const app = buildApp();
     const statuses: number[] = [];
