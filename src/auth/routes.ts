@@ -23,6 +23,7 @@ import {
   generateRandomToken 
 } from './resend-email';
 import { sendContactEmail } from './resend-email';
+import { screenContactSubmission } from './contact-form';
 import { stripeService } from '../services/stripe';
 import { SubscriptionTier } from '../types/stripe';
 import { createFixedWindowRateLimit, positiveIntFromEnv } from '../routes/fixed-window-rate-limit';
@@ -1056,30 +1057,34 @@ router.post('/verify-email', authenticateForEmailVerification, verifyEmailRateLi
   }
 });
 
-// Contact form endpoint
-router.post('/contact', async (req: Request, res: Response) => {
+/*
+ * Every accepted message is an email to the founder, so a script must not be
+ * able to fill the inbox. A person sends one, maybe two; the limit is set well
+ * above that and well below what a flood needs.
+ */
+const contactRateLimit = createFixedWindowRateLimit({
+  limit: positiveIntFromEnv('CONTACT_RATE_LIMIT', 5),
+  windowMs: 60 * 60 * 1000,
+  trustedHops: positiveIntFromEnv('TRUSTED_PROXY_HOPS', 1),
+  message: 'Too many messages from this connection. Please try again later, or email hello@asklinc.com.',
+});
+
+// Contact form endpoint. See `screenContactSubmission` for what is refused and why.
+router.post('/contact', contactRateLimit, async (req: Request, res: Response) => {
   try {
-    const { email, message } = req.body;
+    const screening = screenContactSubmission(req.body);
 
-    // Validate input
-    if (!email || !message) {
-      return res.status(400).json({ error: 'Email and message are required' });
+    if (screening.outcome === 'reject') {
+      return res.status(400).json({ error: screening.error });
     }
 
-    if (!validateEmail(email)) {
-      return res.status(400).json({ error: 'Invalid email format' });
+    if (screening.outcome === 'discard') {
+      // Answered as a success so the sender has nothing to adapt to.
+      console.info(`Contact form submission discarded (${screening.reason})`);
+      return res.json({ message: 'Contact message sent successfully' });
     }
 
-    if (message.trim().length < 10) {
-      return res.status(400).json({ error: 'Message must be at least 10 characters long' });
-    }
-
-    if (message.length > 2000) {
-      return res.status(400).json({ error: 'Message is too long (maximum 2000 characters)' });
-    }
-
-    // Send email to admins
-    const emailSent = await sendContactEmail(email, message);
+    const emailSent = await sendContactEmail(screening.submission);
 
     if (!emailSent) {
       return res.status(500).json({ error: 'Failed to send contact message' });

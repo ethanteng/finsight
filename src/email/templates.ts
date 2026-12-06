@@ -133,6 +133,16 @@ export function getEmailAssetBaseUrl(): string {
   return PUBLIC_SITE_URL;
 }
 
+/** Escape text for an HTML email body or attribute. Anything a visitor typed goes through this. */
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export interface CreateEmailHtmlOptions {
   /** Page title (used in <title>) */
   title?: string;

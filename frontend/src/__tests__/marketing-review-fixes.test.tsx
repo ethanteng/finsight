@@ -382,12 +382,14 @@ describe("marketing review fixes", () => {
   it("submits the redesigned contact form through the existing API", async () => {
     const user = userEvent.setup();
     (global.fetch as jest.Mock).mockResolvedValue({ ok: true });
+    const now = jest.spyOn(Date, "now").mockReturnValue(1_000);
 
     render(<MarketingContactForm />);
     await user.type(screen.getByLabelText("FIRST NAME"), "Ethan");
     await user.type(screen.getByLabelText("EMAIL"), "ethan@example.com");
     await user.selectOptions(screen.getByLabelText("WHAT CAN WE HELP WITH?"), "Technical support");
     await user.type(screen.getByLabelText("MESSAGE"), "The app is not loading for me.");
+    now.mockReturnValue(19_000);
     await user.click(screen.getByRole("button", { name: /send message/i }));
 
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
@@ -401,9 +403,25 @@ describe("marketing review fixes", () => {
     });
     expect(payload).toEqual({
       email: "ethan@example.com",
-      message: "Name: Ethan\nTopic: Technical support\n\nThe app is not loading for me.",
+      name: "Ethan",
+      topic: "Technical support",
+      message: "The app is not loading for me.",
+      website: "",
+      elapsedMs: 18_000,
     });
     expect(await screen.findByRole("status")).toHaveTextContent("Thanks for reaching out.");
+    now.mockRestore();
+  });
+
+  it("keeps the spam honeypot out of sight, out of the tab order and away from autofill", () => {
+    const { container } = render(<MarketingContactForm />);
+    const trap = container.querySelector<HTMLInputElement>('input[name="website"]');
+
+    expect(trap).not.toBeNull();
+    expect(trap).toHaveAttribute("tabindex", "-1");
+    expect(trap).toHaveAttribute("autocomplete", "off");
+    expect(trap?.closest(".contact-form-trap")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.queryByRole("textbox", { name: /website/i })).toBeNull();
   });
 
   it("shows API failures without discarding the form", async () => {

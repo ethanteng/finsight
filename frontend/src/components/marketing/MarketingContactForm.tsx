@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3000";
 
@@ -9,6 +9,8 @@ type ContactFormData = {
   email: string;
   topic: string;
   message: string;
+  /** Honeypot: hidden from people, so only a bot fills it. The server discards a submission that has it. */
+  website: string;
 };
 
 const initialFormData: ContactFormData = {
@@ -16,6 +18,7 @@ const initialFormData: ContactFormData = {
   email: "",
   topic: "Product question",
   message: "",
+  website: "",
 };
 
 export function MarketingContactForm() {
@@ -23,6 +26,13 @@ export function MarketingContactForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [error, setError] = useState("");
+  // When the form appeared. The server discards a submission sent faster than
+  // a person could fill it in, which is how form-filling bots submit.
+  const formShownAt = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!isSubmitted) formShownAt.current = Date.now();
+  }, [isSubmitted]);
 
   const updateField = (field: keyof ContactFormData, value: string) => {
     setFormData((current) => ({ ...current, [field]: value }));
@@ -33,18 +43,20 @@ export function MarketingContactForm() {
     setIsSubmitting(true);
     setError("");
 
-    const message = [
-      formData.firstName.trim() ? `Name: ${formData.firstName.trim()}` : null,
-      `Topic: ${formData.topic}`,
-      "",
-      formData.message.trim(),
-    ].filter((line) => line !== null).join("\n");
+    const elapsedMs = Date.now() - (formShownAt.current ?? Date.now());
 
     try {
       const response = await fetch(`${API_URL}/auth/contact`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: formData.email.trim(), message }),
+        body: JSON.stringify({
+          email: formData.email.trim(),
+          name: formData.firstName.trim(),
+          topic: formData.topic,
+          message: formData.message.trim(),
+          website: formData.website,
+          elapsedMs,
+        }),
       });
 
       if (!response.ok) {
@@ -140,6 +152,20 @@ export function MarketingContactForm() {
           onChange={(event) => updateField("message", event.target.value)}
         />
       </label>
+      <div className="contact-form-trap" aria-hidden="true">
+        <label htmlFor="contact-website">
+          Website
+          <input
+            id="contact-website"
+            name="website"
+            type="text"
+            tabIndex={-1}
+            autoComplete="off"
+            value={formData.website}
+            onChange={(event) => updateField("website", event.target.value)}
+          />
+        </label>
+      </div>
       {error && <p className="contact-form-error" role="alert">{error}</p>}
       <button className="button button-primary" type="submit" data-cs-override-id="form-submit-contact" disabled={isSubmitting}>
         {isSubmitting ? <><span className="button-spinner" aria-hidden="true" />Sending…</> : <>Send message <span aria-hidden="true">→</span></>}
