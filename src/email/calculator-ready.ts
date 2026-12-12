@@ -121,7 +121,7 @@ WHAT YOU ENTERED
 ${options.inputs.map(([label, value]) => `  ${label}: ${value}`).join('\n')}
 
 ${footerNote}
-© ${new Date().getFullYear()} Ethan Teng Consulting LLC`;
+© ${new Date().getFullYear()} Baud Studios`;
 
   return { subject: copy.subject, html, text };
 }
