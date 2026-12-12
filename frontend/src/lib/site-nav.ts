@@ -37,4 +37,5 @@ export const COMPARE_LINKS = [
   { href: '/vs/chatgpt', label: 'vs ChatGPT' },
   { href: '/vs/portfoliopilot', label: 'vs PortfolioPilot' },
   { href: '/vs/boldin', label: 'vs Boldin' },
+  { href: '/vs/projectionlab', label: 'vs ProjectionLab' },
 ];

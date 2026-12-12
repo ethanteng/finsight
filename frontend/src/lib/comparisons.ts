@@ -11,6 +11,7 @@ export type ComparisonPage = {
   faqs: Array<{ question: string; answer: string }>;
   relatedLinks?: Array<{ href: string; label: string }>;
   honestTake?: string;
+  reviewedOn?: string;
   sources: Array<{ href: string; label: string }>;
 };
 
@@ -19,7 +20,7 @@ const SHOW_THE_MATH_FAQ = {
   answer: 'It shows your inputs, assumptions, calculations, checks, and sources, so you can see how Linc reached its answer.',
 };
 
-export const COMPARISON_SLUGS = ['chatgpt', 'origin', 'portfoliopilot', 'monarch', 'boldin'] as const;
+export const COMPARISON_SLUGS = ['chatgpt', 'origin', 'portfoliopilot', 'monarch', 'boldin', 'projectionlab'] as const;
 
 export function buildComparisons(pricing: Pricing = FALLBACK_PRICING): ComparisonPage[] {
   return [
@@ -150,6 +151,40 @@ export function buildComparisons(pricing: Pricing = FALLBACK_PRICING): Compariso
       ],
       sources: [
         { href: "https://www.boldin.com/retirement/features-ai-planner-assistant/", label: "Boldin AI and its modeling engine" },
+      ],
+    },
+    {
+      slug: 'projectionlab',
+      competitorName: 'ProjectionLab',
+      reviewedOn: 'December 12, 2026',
+      title: 'Ask Linc vs ProjectionLab | Retirement Planning Tools',
+      description: 'Compare Ask Linc and ProjectionLab for Coast FIRE, retirement stress tests, account updates and pricing. See which tool fits the way you plan.',
+      headline: 'Ask Linc vs ProjectionLab',
+      summary: 'ProjectionLab lets you build a visual plan year by year. Ask Linc starts with a question like “Could I work four days a week and still retire at 60?”',
+      rows: [
+        { dimension: 'Best for', askLinc: 'Working through a choice about income, spending or retirement with follow-up questions.', competitor: 'Maintaining a long-term plan and comparing different paths on a timeline.' },
+        { dimension: 'Accounts', askLinc: 'Connect supported accounts with read-only access or enter balances yourself.', competitor: 'Update balances manually or use plugins with tools such as YNAB and Lunch Money.' },
+        { dimension: 'Coast FIRE', askLinc: 'See the amount you need invested today and how a different real return changes it.', competitor: 'Model changes in savings and income across milestones like part-time work and retirement.' },
+        { dimension: 'Market risk', askLinc: 'Replay a retirement plan against historical US returns and inflation. See which periods strained your savings.', competitor: 'Run historical backtests or Monte Carlo simulations with the free Basic plan.' },
+        { dimension: 'Checking results', askLinc: 'Open Show the Math on a supported answer to trace the figures, assumptions and calculations.', competitor: 'Select a year to examine income, spending, taxes and net worth. Premium adds side-by-side plan comparisons.' },
+        { dimension: 'Price', askLinc: pricing.trialThenPriceLine, competitor: 'Basic is free. Premium costs $129 a year on annual billing.' },
+      ],
+      honestTake: 'If you already maintain a detailed ProjectionLab plan, keep it for comparing withdrawal strategies and taxes over time. Try Ask Linc when you want to find out how a change in your paycheck affects both next month’s budget and your retirement date.',
+      faqs: [
+        { question: 'Is Ask Linc a ProjectionLab alternative?', answer: 'Yes, if you want to ask questions about your own finances and check how the answer changes. If you need several saved plans, visual comparisons and Roth conversion modeling, start with ProjectionLab Premium.' },
+        { question: 'Can I test a plan without linking accounts?', answer: 'Yes. Enter your numbers in the free Ask Linc Coast FIRE and retirement calculators, or build a ProjectionLab plan using manual balances.' },
+        { question: 'How do the retirement stress tests differ?', answer: 'The Ask Linc retirement calculator uses actual sequences of US market returns. ProjectionLab also offers Monte Carlo simulations, which generate possible return paths. A percentage from one method can mean something different from the same percentage in the other.' },
+        SHOW_THE_MATH_FAQ,
+        { question: 'How can I compare results from both tools?', answer: 'Start with the same balances, spending in today’s dollars, retirement date and benefit start dates. Compare the first year you need to draw on savings. A discrepancy there is often easier to explain than a difference in the final balance.' },
+      ],
+      relatedLinks: [
+        { href: '/blog/ask-linc-vs-projectionlab', label: 'See a four-day workweek example' },
+        { href: '/coast-fire-calculator', label: 'Find your Coast FIRE number' },
+        { href: '/retirement-calculator', label: 'Stress-test your retirement date' },
+      ],
+      sources: [
+        { href: 'https://projectionlab.com/pricing', label: 'ProjectionLab plans and pricing' },
+        { href: 'https://projectionlab.com/help/plugins', label: 'balance updates in ProjectionLab' },
       ],
     },
   ];

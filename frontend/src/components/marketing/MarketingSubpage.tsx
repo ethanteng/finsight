@@ -95,6 +95,9 @@ const comparisonData = {
   monarch: {
     fit: { competitor: "Choose Monarch when shared budgeting and tracking are the priority.", askLinc: "Choose Ask Linc for the decision—and the math behind it.", order: "competitor-first" },
   },
+  projectionlab: {
+    fit: { competitor: "Choose ProjectionLab to map out the years ahead.", askLinc: "Choose Ask Linc to work through a decision and see the math.", order: "competitor-first" },
+  },
   boldin: {
     fit: { competitor: "Choose Boldin when you want to build and maintain a detailed retirement model.", askLinc: "Choose Ask Linc to work through a specific question and check the math.", order: "competitor-first" },
   },
@@ -462,7 +465,7 @@ function SecurityPage() {
 }
 
 function CompareIndexPage() {
-  const comparisonOrder = ["monarch", "origin", "chatgpt", "portfoliopilot", "boldin"];
+  const comparisonOrder = ["monarch", "origin", "chatgpt", "portfoliopilot", "boldin", "projectionlab"];
   const orderedComparisons = comparisonOrder
     .map((slug) => getComparison(slug))
     .filter((page): page is NonNullable<typeof page> => Boolean(page));
@@ -520,7 +523,7 @@ function ComparisonPage({ product, pricing }: { product: keyof typeof comparison
           <div className="comparison-row comparison-head" role="row"><span role="columnheader">DIMENSION</span><b role="columnheader">ASK LINC</b><b role="columnheader">{page.competitorName.toUpperCase()}</b></div>
           {page.rows.map(({ dimension, askLinc, competitor }) => <div className="comparison-row" role="row" key={dimension}><span className="comparison-dimension" role="rowheader">{dimension}</span><div className="comparison-value" role="cell"><small>ASK LINC</small><b>{askLinc}</b></div><div className="comparison-value" role="cell"><small>{page.competitorName.toUpperCase()}</small><b>{competitor}</b></div></div>)}
         </div>
-        <p className="comparison-sources">Product information reviewed September 19, 2026. See {page.sources.map((source, index) => <span key={source.href}>{index > 0 && " and "}<a href={source.href}>{source.label}</a></span>)} for current capabilities and availability.</p>
+        <p className="comparison-sources">Product information reviewed {page.reviewedOn ?? "September 19, 2026"}. See {page.sources.map((source, index) => <span key={source.href}>{index > 0 && " and "}<a href={source.href}>{source.label}</a></span>)} for current capabilities and availability.</p>
       </section>
       <section className="comparison-proof shell" aria-labelledby="comparison-proof-heading">
         <div>
@@ -791,5 +794,6 @@ export default async function Subpage({ params, pricing: providedPricing }: Rout
   if (path === "vs/portfoliopilot") return <ComparisonPage product="portfoliopilot" pricing={pricing} />;
   if (path === "vs/monarch") return <ComparisonPage product="monarch" pricing={pricing} />;
   if (path === "vs/boldin") return <ComparisonPage product="boldin" pricing={pricing} />;
+  if (path === "vs/projectionlab") return <ComparisonPage product="projectionlab" pricing={pricing} />;
   return <StandardPage><section className="not-found shell"><span>404</span><h1>That page moved.</h1><Link className="button button-primary" href="/">Back to Ask Linc →</Link></section></StandardPage>;
 }

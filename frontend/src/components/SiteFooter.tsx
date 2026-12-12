@@ -14,6 +14,9 @@ export default function SiteFooter({ variant = 'default' }: { variant?: 'default
           </Link>
           <nav className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs font-medium text-[#50695f]" aria-label="Account footer">
             <Link href="/how-we-protect-your-data" className="hover:text-[#123c2f]">Privacy &amp; Security</Link>
+            <Link href="/vs/projectionlab" className="hover:text-primary transition-colors">
+              vs ProjectionLab
+            </Link>
             <Link href="/privacy" className="hover:text-[#123c2f]">Privacy</Link>
             <Link href="/terms" className="hover:text-[#123c2f]">Terms</Link>
             <Link href="/contact" className="hover:text-[#123c2f]">Contact</Link>

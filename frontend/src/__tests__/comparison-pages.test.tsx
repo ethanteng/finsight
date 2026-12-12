@@ -66,6 +66,21 @@ describe("comparison pages", () => {
     );
   });
 
+  it("serves the ProjectionLab comparison with its own sources, canonical and case study", async () => {
+    const slug = "projectionlab";
+    expect(generateStaticParams()).toContainEqual({ slug });
+    const metadata = await generateMetadata({ params: Promise.resolve({ slug }) });
+    expect(metadata.alternates?.canonical).toBe("https://asklinc.com/vs/projectionlab");
+    render(await MarketingSubpage({ params: Promise.resolve({ slug: ["vs", slug] }) }));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Ask Linc vs ProjectionLab");
+    expect(screen.getByRole("link", { name: "ProjectionLab plans and pricing" })).toHaveAttribute("href", "https://projectionlab.com/pricing");
+    expect(screen.getByRole("link", { name: /four-day workweek/ })).toHaveAttribute("href", "/blog/ask-linc-vs-projectionlab");
+    expect(screen.getByText(/Product information reviewed December 12, 2026/)).toBeInTheDocument();
+    for (const faq of getComparison(slug)!.faqs) {
+      expect(screen.getByText(faq.question)).toBeInTheDocument();
+    }
+  });
+
   it("publishes the Boldin comparison model and route metadata", async () => {
     const boldin = getComparison("boldin");
 

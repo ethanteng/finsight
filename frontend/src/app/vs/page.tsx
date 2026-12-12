@@ -4,7 +4,7 @@ import MarketingSubpage from '../../components/marketing/MarketingSubpage';
 export const metadata: Metadata = {
   title: 'Compare Financial Planning Tools & Show the Math | Ask Linc',
   description:
-    'Compare Ask Linc with ChatGPT, Origin, PortfolioPilot, Monarch, and Boldin. See how Show the Math makes your financial plan’s inputs and calculations inspectable.',
+    'Compare Ask Linc with ChatGPT, Origin, PortfolioPilot, Monarch, Boldin and ProjectionLab. Explore how each tool helps you make a financial decision.',
   alternates: {
     canonical: 'https://asklinc.com/vs',
   },
