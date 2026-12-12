@@ -28,7 +28,9 @@ export async function generateMetadata(
   const age = readRetirementAge(await searchParams);
   // The page ranks for "retirement calculator" and its age variants, so the
   // term belongs in the title even when an ad bought the question form.
-  const title = `${retirementHeadline(age)} Retirement Calculator | Ask Linc`;
+  const title = age === null
+    ? "Free Retirement Calculator – When Can I Retire? | Ask Linc"
+    : `${retirementHeadline(age)} Retirement Calculator | Ask Linc`;
   const socialTitle = `${retirementHeadline(age)} Run the Real Model`;
 
   return {
@@ -84,7 +86,7 @@ export async function generateMetadata(
 const applicationSchema = {
   "@context": "https://schema.org",
   "@type": "WebApplication",
-  name: "Ask Linc Retirement Model",
+  name: "Ask Linc Retirement Calculator",
   applicationCategory: "FinanceApplication",
   operatingSystem: "Web",
   url: canonical,

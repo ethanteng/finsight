@@ -153,7 +153,7 @@ export const COAST_FIRE_FAQ: CoastFireFaq[] = [
   {
     question: "Can I include Social Security or a pension?",
     answer:
-      "Yes, but only enter income expected to be available from the retirement age in this calculation. If Social Security, a pension, or another income source starts later, the simple formula will overstate its help because it does not model the gap years separately.",
+      "Yes. In the Ask Linc Coast FIRE calculator, enter annual income available when you retire. For example, if you spend $60,000 a year and a pension pays $20,000 starting at retirement, your investments need to cover $40,000 a year. At a 4% withdrawal rate, that gives a $1 million retirement target. If you retire at 60 and claim Social Security at 67, leave that benefit out of this estimate. Use the retirement calculator to model the seven years before payments begin.",
   },
   {
     question: "Is the Coast FIRE calculator free?",

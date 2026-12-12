@@ -13,6 +13,8 @@ describe("Coast FIRE calculator SEO", () => {
 
     for (const href of [
       "/blog/coast-fire",
+      "/blog/best-coast-fire-calculator",
+      "/blog/best-coast-fire-planning-tools",
       "/blog/coast-fire-by-age",
       "/blog/coast-fire-vs-fire-vs-barista-fire",
       "/blog/after-coast-fire-stop-contributing",

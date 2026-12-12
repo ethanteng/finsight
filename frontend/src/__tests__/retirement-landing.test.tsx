@@ -263,7 +263,7 @@ describe('retirement landing page', () => {
   it('leaves the age blank and asks the open question without a parameter', () => {
     render(<RetirementQuickPlan headline={retirementHeadline(null)} initialRetirementAge={null} />);
 
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('When can I retire?');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Free Retirement Calculator When can I retire?');
     expect(screen.getByLabelText('Retirement age')).toHaveValue('');
   });
 

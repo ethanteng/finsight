@@ -643,9 +643,17 @@ export function RetirementQuickPlan({
       <BuyMeACoffeeWidget placement="calculator" visible={showInputs} />
 
       <section className="shell qp-hero">
-        <p className="section-kicker">FREE RETIREMENT CALCULATOR</p>
-        <h1>{showInputs ? <>{headline}<em>Let’s run the numbers.</em></> : "Your retirement result."}</h1>
-        <p className="qp-hero-sub">Tell Linc about your savings, spending, and timeline. See how your plan would have held up through real market history—and what could change the answer.</p>
+        {showInputs && initialRetirementAge !== null && (
+          <p className="section-kicker">FREE RETIREMENT CALCULATOR</p>
+        )}
+        <h1>
+          {!showInputs ? "Your retirement result." : initialRetirementAge === null ? (
+            <>Free Retirement Calculator <em>{headline}</em></>
+          ) : (
+            <>{headline}<em>Let’s run the numbers.</em></>
+          )}
+        </h1>
+        <p className="qp-hero-sub">How long could your money last? Test your savings, spending and retirement date against historical market returns and inflation.</p>
         <p className="calculator-access">Free, and your result shows right here. No email needed to see it.</p>
         <CalculatorSteps />
       </section>

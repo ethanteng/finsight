@@ -27,6 +27,11 @@ export const RETIREMENT_CALCULATOR_FAQ: RetirementCalculatorFaq[] = [
       'There is no single number. It depends on what you spend, when you stop working, what other income arrives and when, and how markets behave in the first decade after you retire. This calculator works the question backwards: you give it your spending, investments, contributions and Social Security estimate, and it reports how many historical retirements that plan survived and what level of spending those historical returns could support.',
   },
   {
+    question: 'How does retiring at 45, 55, 60 or 65 change my withdrawals?',
+    answer:
+      'Suppose you spend $60,000 a year, have no other income before 67 and expect $24,000 a year from Social Security starting at 67. Retiring at 45 leaves 22 years of full withdrawals before benefits begin. At 55 that falls to 12 years, at 60 to seven years and at 65 to two years. After 67, your portfolio covers $36,000 a year in today’s dollars. To compare dates in Ask Linc, keep spending and claiming age fixed and change only the retirement age.',
+  },
+  {
     question: 'Is the 4% rule still a safe withdrawal rate?',
     answer:
       'The 4% rule came from US historical data and a 30-year retirement, so it is a starting point rather than a guarantee. This model does not apply a fixed rate. It withdraws the spending you entered, adjusts it for inflation every year, and reports both the share of historical retirements the portfolio survived and the sustainable spending that history supports for the asset mix you picked.',

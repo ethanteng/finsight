@@ -12,7 +12,7 @@ const canonical = "https://asklinc.com/coast-fire-calculator";
 // Kept under ~155 characters: past that a search result truncates the sentence
 // mid-claim, and the claim is the reason to click.
 const description =
-  "Free Coast FIRE calculator. Find what you need invested today to retire without adding another dollar, and see every assumption behind the answer.";
+  "Calculate your Coast FIRE number with Social Security or a pension starting at retirement. See how changing your return affects what you need invested today.";
 
 // The longer version, for the schema description, which is not snippet-length.
 const applicationDescription =
@@ -79,6 +79,7 @@ const applicationSchema = {
     "Coast FIRE number in today's dollars",
     "Retirement target and no-contribution projection",
     "Real-return sensitivity comparison",
+    "Social Security or pension income starting at retirement",
     "Visible calculation assumptions",
   ],
 };

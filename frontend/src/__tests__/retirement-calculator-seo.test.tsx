@@ -8,7 +8,7 @@ describe('retirement calculator SEO', () => {
     const generic = await generateMetadata({ searchParams: Promise.resolve({}) });
     const variant = await generateMetadata({ searchParams: Promise.resolve({ retirement_age: '62' }) });
 
-    expect(generic.title).toBe('When can I retire? Retirement Calculator | Ask Linc');
+    expect(generic.title).toBe('Free Retirement Calculator – When Can I Retire? | Ask Linc');
     expect(variant.title).toBe('Can I retire at 62? Retirement Calculator | Ask Linc');
   });
 

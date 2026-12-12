@@ -29,6 +29,8 @@ export function CoastFireCalculatorSeoContent() {
           <li><Link href="/blog/coast-fire-by-age"><strong>Coast FIRE by age</strong><span>Why the target changes so much in your 30s, 40s, and 50s.</span></Link></li>
           <li><Link href="/blog/coast-fire-vs-fire-vs-barista-fire"><strong>Coast FIRE vs FIRE vs Barista FIRE</strong><span>Compare how much each approach relies on work income and investments.</span></Link></li>
           <li><Link href="/blog/after-coast-fire-stop-contributing"><strong>Can you stop contributing?</strong><span>What has to be true before easing off retirement savings.</span></Link></li>
+          <li><Link href="/blog/best-coast-fire-calculator"><strong>Compare Coast FIRE calculators</strong><span>Try the same household in two calculators and trace differences in their results.</span></Link></li>
+          <li><Link href="/blog/best-coast-fire-planning-tools"><strong>Coast FIRE planning tools</strong><span>Choose a tool to explore a pay cut, continued saving or a change in retirement date.</span></Link></li>
         </ul>
       </section>
     </>
