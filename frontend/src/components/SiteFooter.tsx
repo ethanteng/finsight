@@ -21,7 +21,7 @@ export default function SiteFooter({ variant = 'default' }: { variant?: 'default
             <Link href="/terms" className="hover:text-[#123c2f]">Terms</Link>
             <Link href="/contact" className="hover:text-[#123c2f]">Contact</Link>
           </nav>
-          <p className="text-center text-xs text-[#50695f] md:text-right">&copy; {new Date().getFullYear()} Ethan Teng Consulting LLC</p>
+          <p className="text-center text-xs text-[#50695f] md:text-right">&copy; {new Date().getFullYear()} Baud Studios</p>
         </div>
       </footer>
     );
