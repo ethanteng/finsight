@@ -80,6 +80,7 @@ const STATIC_ROUTES: StaticRoute[] = [
   { path: '/research/historical-retirement-outcomes', changeFrequency: 'monthly', priority: 0.9 },
   { path: '/research/retire-55-vs-57', changeFrequency: 'monthly', priority: 0.9 },
   { path: '/research/sequence-of-returns-risk', changeFrequency: 'monthly', priority: 0.9 },
+  { path: '/research/four-day-workweek', changeFrequency: 'monthly', priority: 0.9 },
   { path: '/research/coast-fire-contributions', changeFrequency: 'monthly', priority: 0.9 },
 
   // Trust pages

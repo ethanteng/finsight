@@ -1,0 +1,38 @@
+.explorer {
+  margin-top: 32px;
+  padding: clamp(16px, 3vw, 32px);
+  border: 1px solid #bbcbbf;
+  background: #fffefa;
+  color: #182f25;
+  font: 16px/1.55 var(--font-body);
+}
+.controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.controls label { font-size: 14px; font-weight: 650; }
+.controls select {
+  display: block;
+  width: 100%;
+  margin-top: 7px;
+  border: 1px solid #93a99a;
+  border-radius: 6px;
+  background: white;
+  color: inherit;
+  padding: 10px;
+  font-size: 16px;
+}
+.explorer p { margin: 20px 0 0; }
+.results { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.results caption { text-align: left; font-size: 20px; font-weight: 700; margin: 26px 0 12px; }
+.results :is(th,td) { text-align: right; padding: 14px 0 14px 8px; border-bottom: 1px solid #d2ded4; }
+.results th:first-child { text-align: left; padding-left: 0; }
+.results thead, .note { font-size: 14px; color: #455f51; }
+.track { display: block; background: #e4ebe4; height: 6px; margin: 5px 0 0 auto; max-width: 150px; }
+.track span { display: block; height: 100%; background: #286549; }
+@media (max-width: 760px) {
+  .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .results, .results thead { font-size: clamp(11px, 3.1vw, 15px); }
+  .results :is(th,td) { padding-left: 4px; }
+  .controls label { display: flex; flex-direction: column; justify-content: space-between; }
+}
+@media (max-width: 400px) {
+  .explorer { padding: 14px 8px; }
+}

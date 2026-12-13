@@ -17,6 +17,14 @@ export const metadata: Metadata = buildMarketingMetadata({
 
 const studies = [
   {
+    href: '/research/four-day-workweek',
+    label: 'WORK & RETIREMENT · 381 SCENARIOS',
+    title: 'What does a four-day week cost at retirement?',
+    description:
+      'We tested shorter workweeks lasting three years through retirement. Change age, savings and retirement date to compare the results.',
+    finding: 'Investing $1,000 less each month from 40 to 45 cost a median $125,109 at 60. Continuing until 60 raised the gap to $391,800.',
+  },
+  {
     href: '/research/historical-retirement-outcomes',
     label: 'RETIREMENT · 685 HISTORICAL TESTS',
     title: 'What changed the outcome?',
