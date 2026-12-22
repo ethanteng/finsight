@@ -2,7 +2,8 @@
 
 Lets another app read one Ask Linc account: current totals, how they have moved,
 and recent transactions. Routes are in `src/routes/v1.ts`, response shapes in
-`src/services/read-only-api.ts`, keys in `src/services/api-keys.ts`.
+`src/services/read-only-api.ts`, keys in `src/services/api-keys.ts`, and the profile page's key
+routes in `src/auth/api-key-routes.ts`.
 
 Everything is read from what Ask Linc has already stored. A request never calls a
 bank, a brokerage or a model, so polling costs nothing and shows nothing newer
@@ -13,6 +14,14 @@ than the last refresh.
 A key belongs to one account, never expires, and works until it is revoked. It can
 only read `/api/v1`: it is refused everywhere else, and a signed-in session token is
 refused here. Only a SHA-256 hash is stored, so a key is shown once, when it is created.
+
+Any signed-in user can create one under **Account Settings > API Keys** on `/profile`
+(`frontend/src/components/ApiKeys.tsx`), name it for the app that will use it, see when each was last
+used, and revoke it. It is optional: nothing exists until they do. An account can have ten live keys.
+The page calls `/api/api-keys`, which takes a session only, so a key cannot create or revoke keys.
+The new key is masked from session recordings.
+
+An operator can do the same from a shell:
 
 ```bash
 npm run api-keys -- create --user you@example.com --name "Home dashboard"

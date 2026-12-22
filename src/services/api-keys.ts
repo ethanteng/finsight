@@ -16,7 +16,12 @@ const API_KEY_PATTERN = new RegExp(`^${API_KEY_PREFIX}[a-f0-9]{${API_KEY_BYTES *
 /** How much of a key is kept readable, to tell one from another in a list. */
 const DISPLAY_PREFIX_LENGTH = API_KEY_PREFIX.length + 6;
 const NAME_MAX_LENGTH = 100;
+/** Each key has its own request allowance, so an account cannot collect them without end. */
+export const MAX_LIVE_KEYS = 10;
 const LAST_USED_WRITE_INTERVAL_MS = 60 * 1000;
+
+/** A key could not be made as asked. The message is for the person asking. */
+export class ApiKeyInputError extends Error {}
 
 export interface ApiKeySummary {
   id: string;
@@ -39,7 +44,10 @@ export function hashApiKey(key: string): string {
 export async function createApiKey(userId: string, name: string): Promise<{ key: string; summary: ApiKeySummary }> {
   const trimmed = name.trim();
   if (!trimmed || trimmed.length > NAME_MAX_LENGTH) {
-    throw new Error(`Name the key, in ${NAME_MAX_LENGTH} characters or fewer.`);
+    throw new ApiKeyInputError(`Name the key, in ${NAME_MAX_LENGTH} characters or fewer.`);
+  }
+  if (await getPrismaClient().apiKey.count({ where: { userId, revokedAt: null } }) >= MAX_LIVE_KEYS) {
+    throw new ApiKeyInputError(`You already have ${MAX_LIVE_KEYS} keys. Revoke one you no longer use first.`);
   }
   const key = `${API_KEY_PREFIX}${crypto.randomBytes(API_KEY_BYTES).toString('hex')}`;
   const summary = await getPrismaClient().apiKey.create({

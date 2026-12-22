@@ -1,12 +1,13 @@
 /** API keys are shown once, stored only as a hash, and belong to one account. */
 
-const prisma = { apiKey: { create: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn() } };
+const prisma = { apiKey: { count: jest.fn(), create: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn() } };
 jest.mock('../../prisma-client', () => ({ getPrismaClient: () => prisma }));
 
 import { createApiKey, findLiveApiKey, hashApiKey, revokeApiKey, touchApiKey } from '../../services/api-keys';
 
 beforeEach(() => {
   jest.clearAllMocks();
+  prisma.apiKey.count.mockResolvedValue(0);
   prisma.apiKey.create.mockImplementation(async ({ data }: any) => ({ id: 'k1', name: data.name, prefix: data.prefix }));
 });
 
@@ -28,6 +29,15 @@ describe('API keys', () => {
   it.each(['', '   ', 'x'.repeat(101)])('needs a usable name', async name => {
     await expect(createApiKey('user-1', name)).rejects.toThrow('Name the key');
     expect(prisma.apiKey.create).not.toHaveBeenCalled();
+  });
+
+  it('stops at ten live keys, not counting revoked ones', async () => {
+    prisma.apiKey.count.mockResolvedValue(9);
+    await expect(createApiKey('user-1', 'Tenth')).resolves.toHaveProperty('key');
+    expect(prisma.apiKey.count.mock.calls[0][0].where).toEqual({ userId: 'user-1', revokedAt: null });
+    prisma.apiKey.count.mockResolvedValue(10);
+    await expect(createApiKey('user-1', 'Eleventh')).rejects.toThrow('You already have 10 keys');
+    expect(prisma.apiKey.create).toHaveBeenCalledTimes(1);
   });
 
   it('revokes only a live key of that user', async () => {
