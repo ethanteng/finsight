@@ -56,10 +56,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
           cache: 'npm'
@@ -209,10 +209,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
           cache: 'npm'
@@ -249,7 +249,7 @@ jobs:
       # while the other workers sit idle (about twice the wall time). The cache
       # also keeps ts-jest's compiled output. A PR restores its base branch's.
       - name: Restore Jest cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jest-cache
           key: jest-unit-${{ github.sha }}
@@ -281,7 +281,7 @@ jobs:
           STRIPE_PRICE_PREMIUM: price_premium_test
 
       - name: Upload unit test coverage to Codecov
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@v7
         # Coverage reporting must not gate a merge. CODECOV_TOKEN is unset, so
         # this uploads tokenless, and codecov.io drops those connections often
         # enough that green tests were failing the job on `read ECONNRESET`.
@@ -290,7 +290,7 @@ jobs:
         # flag is consulted.
         continue-on-error: true
         with:
-          file: ./coverage/lcov.info
+          files: ./coverage/lcov.info
           flags: unit
           name: unit-tests
         env:
@@ -304,10 +304,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
           cache: 'npm'
@@ -357,10 +357,10 @@ jobs:
           - 5432:5432
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
           cache: 'npm'
@@ -440,7 +440,7 @@ jobs:
           POSTGRES_DB: test_db
 
       - name: Upload integration test coverage to Codecov
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@v7
         # Coverage reporting must not gate a merge. CODECOV_TOKEN is unset, so
         # this uploads tokenless, and codecov.io drops those connections often
         # enough that green tests were failing the job on `read ECONNRESET`.
@@ -449,7 +449,7 @@ jobs:
         # flag is consulted.
         continue-on-error: true
         with:
-          file: ./coverage/lcov.info
+          files: ./coverage/lcov.info
           flags: integration
           name: integration-tests
         env:
@@ -478,10 +478,10 @@ jobs:
           - 5432:5432
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
           cache: 'npm'
@@ -604,7 +604,7 @@ jobs:
     needs: [lint-and-test, backend-tests, frontend-build, integration-tests, security-tests]
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # A PR checks out its merge commit; depth 2 brings in the base tip as
           # HEAD^1 so the destructive-migration check can see what the PR adds.
@@ -620,7 +620,7 @@ jobs:
           echo "🚀 Build verification can proceed safely"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
           cache: 'npm'
@@ -687,10 +687,10 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL_PROD }}
 
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
           cache: 'npm'
@@ -735,7 +735,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Deploy to Vercel
         uses: amondnet/vercel-action@v42
@@ -762,7 +762,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Deploy to Render
         run: |

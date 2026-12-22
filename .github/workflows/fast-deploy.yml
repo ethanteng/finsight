@@ -58,7 +58,7 @@ jobs:
       marketing_only: ${{ steps.scope.outputs.marketing_only }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Full history so the guard below can diff against any push base.
           fetch-depth: 0
@@ -74,7 +74,7 @@ jobs:
         run: bash scripts/check-fast-deploy-scope.sh "${{ github.event.before }}" "${{ github.sha }}"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '20'
           cache: 'npm'
@@ -125,7 +125,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Deploy to Vercel
         uses: amondnet/vercel-action@v42
