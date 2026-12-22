@@ -47,7 +47,7 @@ router.delete('/:id', async (req: AuthenticatedRequest, res) => {
   try {
     return (await revokeApiKey(req.user!.id, String(req.params.id)))
       ? res.json({ success: true })
-      : res.status(404).json({ error: 'That key was not found, or is already revoked.' });
+      : res.status(404).json({ error: 'That key was not found.' });
   } catch (error) {
     console.error('Failed to revoke an API key:', error);
     return res.status(500).json({ error: 'Could not revoke the key.' });

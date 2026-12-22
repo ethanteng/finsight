@@ -57,7 +57,7 @@ async function main() {
   } else {
     const id = argument('--id');
     if (!id) throw new Error(USAGE);
-    if (!await revokeApiKey(user.id, id)) throw new Error(`${user.email} has no live key ${id}`);
+    if (!await revokeApiKey(user.id, id)) throw new Error(`${user.email} has no key ${id}`);
     console.log(`Revoked ${id}.`);
   }
 }

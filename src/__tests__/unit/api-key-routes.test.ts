@@ -4,8 +4,9 @@ import express from 'express';
 import request from 'supertest';
 
 const prisma = {
+  $transaction: jest.fn(), $executeRaw: jest.fn(),
   user: { findUnique: jest.fn() },
-  apiKey: { count: jest.fn(), create: jest.fn(), findMany: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn() },
+  apiKey: { count: jest.fn(), create: jest.fn(), findMany: jest.fn(), updateMany: jest.fn(), findUnique: jest.fn(), findFirst: jest.fn() },
 };
 jest.mock('../../prisma-client', () => ({ getPrismaClient: () => prisma }));
 
@@ -27,6 +28,8 @@ const row = (id: string, change = {}) => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  prisma.$transaction.mockImplementation(callback => callback(prisma));
+  prisma.apiKey.findFirst.mockResolvedValue(null);
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
   prisma.user.findUnique.mockResolvedValue({
@@ -89,6 +92,12 @@ it('revokes only the signed-in user\'s own key', async () => {
   expect((await call('delete', '/k1')).status).toBe(200);
   expect(prisma.apiKey.updateMany.mock.calls[0][0].where).toEqual({ id: 'k1', userId: 'user-1', revokedAt: null });
   expect((await call('delete', '/someone-elses')).status).toBe(404);
+});
+
+it('succeeds if the signed-in user retries a revocation after losing its response', async () => {
+  prisma.apiKey.updateMany.mockResolvedValue({ count: 0 });
+  prisma.apiKey.findFirst.mockResolvedValue({ id: 'k1' });
+  expect((await call('delete', '/k1')).status).toBe(200);
 });
 
 it('does not pass a database error on', async () => {

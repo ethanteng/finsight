@@ -46,15 +46,19 @@ export async function createApiKey(userId: string, name: string): Promise<{ key:
   if (!trimmed || trimmed.length > NAME_MAX_LENGTH) {
     throw new ApiKeyInputError(`Name the key, in ${NAME_MAX_LENGTH} characters or fewer.`);
   }
-  if (await getPrismaClient().apiKey.count({ where: { userId, revokedAt: null } }) >= MAX_LIVE_KEYS) {
-    throw new ApiKeyInputError(`You already have ${MAX_LIVE_KEYS} keys. Revoke one you no longer use first.`);
-  }
-  const key = `${API_KEY_PREFIX}${crypto.randomBytes(API_KEY_BYTES).toString('hex')}`;
-  const summary = await getPrismaClient().apiKey.create({
-    data: { userId, name: trimmed, keyHash: hashApiKey(key), prefix: key.slice(0, DISPLAY_PREFIX_LENGTH) },
-    select: SUMMARY_FIELDS,
-  });
-  return { key, summary };
+  return getPrismaClient().$transaction(async tx => {
+    // Both the profile page and CLI take the same per-user lock before counting.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(872014275, hashtext(${userId}))`;
+    if (await tx.apiKey.count({ where: { userId, revokedAt: null } }) >= MAX_LIVE_KEYS) {
+      throw new ApiKeyInputError(`You already have ${MAX_LIVE_KEYS} keys. Revoke one you no longer use first.`);
+    }
+    const key = `${API_KEY_PREFIX}${crypto.randomBytes(API_KEY_BYTES).toString('hex')}`;
+    const summary = await tx.apiKey.create({
+      data: { userId, name: trimmed, keyHash: hashApiKey(key), prefix: key.slice(0, DISPLAY_PREFIX_LENGTH) },
+      select: SUMMARY_FIELDS,
+    });
+    return { key, summary };
+  }, { isolationLevel: 'ReadCommitted' });
 }
 
 export async function listApiKeys(userId: string): Promise<ApiKeySummary[]> {
@@ -65,13 +69,18 @@ export async function listApiKeys(userId: string): Promise<ApiKeySummary[]> {
   });
 }
 
-/** False when the user has no such key, or it was already revoked. */
+/** False when the user has no such key. Retrying an owned revocation succeeds. */
 export async function revokeApiKey(userId: string, id: string): Promise<boolean> {
-  const { count } = await getPrismaClient().apiKey.updateMany({
+  const prisma = getPrismaClient();
+  const { count } = await prisma.apiKey.updateMany({
     where: { id, userId, revokedAt: null },
     data: { revokedAt: new Date() },
   });
-  return count > 0;
+  if (count > 0) return true;
+  return Boolean(await prisma.apiKey.findFirst({
+    where: { id, userId, revokedAt: { not: null } },
+    select: { id: true },
+  }));
 }
 
 /** The key's row and its owner. Null for anything that is not a live key. */

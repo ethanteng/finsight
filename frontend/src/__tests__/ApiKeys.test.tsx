@@ -102,6 +102,7 @@ it('revokes only after confirming', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Keep Key' }));
   expect(calls('DELETE')).toHaveLength(0);
 
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Revoke Dashboard' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Revoke Dashboard' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Revoke Key' }));
   await waitFor(() => expect(screen.queryByText('Dashboard', { exact: false, selector: 'p' })).not.toBeInTheDocument());
@@ -127,4 +128,41 @@ it('offers another try when the list does not load, rather than looking empty', 
   fail = {};
   fireEvent.click(screen.getByRole('button', { name: 'Try Again' }));
   expect(await screen.findByRole('button', { name: 'Create API Key' })).toBeInTheDocument();
+});
+
+it('reloads the list when a creation succeeded but its response was lost', async () => {
+  const fetchMock = global.fetch as jest.Mock;
+  const normalFetch = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (init?.method === 'POST') {
+      rows = [row('new', 'Dashboard')];
+      throw new Error('connection lost');
+    }
+    return normalFetch(url, init);
+  });
+  render(<ApiKeys />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Create API Key' }));
+  fireEvent.change(screen.getByLabelText('What will use this key?'), { target: { value: 'Dashboard' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create Key' }));
+  expect(await screen.findByRole('button', { name: 'Revoke Dashboard' })).toBeInTheDocument();
+  expect(await screen.findByText(/Could not confirm creation/)).toBeInTheDocument();
+  expect(calls('POST')).toHaveLength(1);
+});
+
+it('reloads the list when a revocation succeeded but its response was lost', async () => {
+  rows = [row('a', 'Dashboard')];
+  const fetchMock = global.fetch as jest.Mock;
+  const normalFetch = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (url, init) => {
+    if (init?.method === 'DELETE') {
+      rows = [];
+      throw new Error('connection lost');
+    }
+    return normalFetch(url, init);
+  });
+  render(<ApiKeys />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Revoke Dashboard' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Revoke Key' }));
+  expect(await screen.findByRole('button', { name: 'Create API Key' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Revoke Dashboard' })).not.toBeInTheDocument();
 });

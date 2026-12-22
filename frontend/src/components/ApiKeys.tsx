@@ -53,6 +53,7 @@ async function request(path: string, init: RequestInit = {}) {
 export default function ApiKeys() {
   // Null until the list is known, so the box never offers a first key to someone who has one.
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
+  const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
@@ -61,17 +62,29 @@ export default function ApiKeys() {
   const [created, setCreated] = useState<{ id: string; key: string } | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const createdRef = useRef<HTMLDivElement>(null);
+  const writePending = useRef(false);
+  const loadSequence = useRef(0);
   const { showError, showConfirm, dialog } = useDialog();
 
   const load = useCallback(async () => {
     if (!localStorage.getItem('auth_token')) return;
+    const sequence = ++loadSequence.current;
+    setLoading(true);
     setLoadFailed(false);
     try {
       const { ok, body } = await request('');
-      if (ok && Array.isArray(body.keys)) setKeys(body.keys);
-      else setLoadFailed(true);
-    } catch {
+      if (sequence !== loadSequence.current) return;
+      if (ok && Array.isArray(body.keys)) {
+        const loaded: ApiKey[] = body.keys;
+        setKeys(loaded);
+        setCreated(current => current && !loaded.some(key => key.id === current.id) ? null : current);
+        return loaded;
+      }
       setLoadFailed(true);
+    } catch {
+      if (sequence === loadSequence.current) setLoadFailed(true);
+    } finally {
+      if (sequence === loadSequence.current) setLoading(false);
     }
   }, []);
 
@@ -87,17 +100,19 @@ export default function ApiKeys() {
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
-    if (saving) return;
+    if (writePending.current || loading || loadFailed) return;
     if (!name.trim()) {
       setFormError('Give the key a name so you can recognize it later.');
       return;
     }
+    writePending.current = true;
     setSaving(true);
     setFormError(null);
     try {
       const { ok, body } = await request('', { method: 'POST', body: JSON.stringify({ name: name.trim() }) });
       if (!ok || !body.key || !body.apiKey) {
-        setFormError(body.error || 'Could not create the key.');
+        await load();
+        setFormError(body.error || 'Could not confirm creation. Check the list and revoke the new key if it was created.');
         return;
       }
       setKeys(current => [body.apiKey, ...(current ?? [])]);
@@ -105,8 +120,10 @@ export default function ApiKeys() {
       setCreated({ id: body.apiKey.id, key: body.key });
       closeForm();
     } catch {
-      setFormError('Could not create the key.');
+      await load();
+      setFormError('Could not confirm creation. Check the list and revoke the new key if it was created.');
     } finally {
+      writePending.current = false;
       setSaving(false);
     }
   };
@@ -122,23 +139,35 @@ export default function ApiKeys() {
   };
 
   const revoke = async (key: ApiKey) => {
-    const confirmed = await showConfirm({
-      title: `Revoke ${key.name}?`,
-      message: 'The app using this key loses access right away. This can’t be undone, but you can create a new key at any time.',
-      confirmLabel: 'Revoke Key',
-      cancelLabel: 'Keep Key',
-    });
-    if (!confirmed) return;
+    if (writePending.current || loading || loadFailed) return;
+    writePending.current = true;
+    setSaving(true);
     try {
+      const confirmed = await showConfirm({
+        title: `Revoke ${key.name}?`,
+        message: 'The app using this key loses access right away. This can’t be undone, but you can create a new key at any time.',
+        confirmLabel: 'Revoke Key',
+        cancelLabel: 'Keep Key',
+      });
+      if (!confirmed) return;
       const { ok, body } = await request(`/${encodeURIComponent(key.id)}`, { method: 'DELETE' });
-      if (!ok) {
-        void showError(body.error || 'Could not revoke the key.');
+      if (!ok || body.success !== true) {
+        const loaded = await load();
+        if (!loaded || loaded.some(item => item.id === key.id)) {
+          void showError(body.error || 'Could not confirm revocation. It may still work, so please try again.');
+        }
         return;
       }
       setKeys(current => current?.filter(({ id }) => id !== key.id) ?? null);
       setCreated(current => (current?.id === key.id ? null : current));
     } catch {
-      void showError('Could not revoke the key. It may still work, so please try again.');
+      const loaded = await load();
+      if (!loaded || loaded.some(item => item.id === key.id)) {
+        void showError('Could not confirm revocation. It may still work, so please try again.');
+      }
+    } finally {
+      writePending.current = false;
+      setSaving(false);
     }
   };
 
@@ -155,7 +184,7 @@ export default function ApiKeys() {
       {loadFailed && (
         <div className="flex flex-wrap items-center gap-3">
           <p role="alert" className="text-sm text-red-400">Could not load your API keys.</p>
-          <button type="button" onClick={() => void load()} className={QUIET}>Try Again</button>
+          <button type="button" disabled={saving} onClick={() => void load()} className={QUIET}>Try Again</button>
         </div>
       )}
 
@@ -212,6 +241,7 @@ export default function ApiKeys() {
               <button
                 type="button"
                 onClick={() => void revoke(key)}
+                disabled={saving || loading || loadFailed}
                 aria-label={`Revoke ${key.name}`}
                 className={`${BUTTON} border border-red-600 text-red-400 hover:bg-gray-700`}
               >
@@ -234,12 +264,13 @@ export default function ApiKeys() {
               maxLength={100}
               placeholder="Home dashboard"
               value={name}
+              disabled={saving}
               onChange={event => { setName(event.target.value); setFormError(null); }}
               aria-invalid={formError ? true : undefined}
               aria-describedby={formError ? 'api-key-name-error' : undefined}
               className="min-w-0 flex-[1_1_14rem] rounded border px-3 py-2 text-sm"
             />
-            <button type="submit" disabled={saving} className={PRIMARY}>{saving ? 'Creating...' : 'Create Key'}</button>
+            <button type="submit" disabled={saving || loading || loadFailed} className={PRIMARY}>{saving ? 'Creating...' : 'Create Key'}</button>
             <button type="button" onClick={closeForm} disabled={saving} className={QUIET}>Cancel</button>
           </div>
           {formError && <p id="api-key-name-error" role="alert" className="text-sm text-red-400">{formError}</p>}
@@ -250,6 +281,7 @@ export default function ApiKeys() {
         <button
           type="button"
           onClick={() => setNaming(true)}
+          disabled={saving || loading || loadFailed}
           className={keys.length > 0 ? QUIET : `${BUTTON} bg-slate-600 hover:bg-slate-700`}
         >
           {keys.length > 0 ? 'Create Another Key' : 'Create API Key'}
