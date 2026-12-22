@@ -38,6 +38,10 @@ You can create a `.env.test.ci` file, but this is not recommended as it can caus
 
 ## Important Notes
 
+### Real Service Keys Never Reach the Tests
+
+Every Jest config blanks or fakes the service keys (Stripe, Resend, MailerLite, Sentry, Plaid, SnapTrade, the AI and market-data providers) before application code loads, so keys in `.env` or `.env.local` are ignored, and a run stops if a live Stripe key is still set. To give a suite a real read-only key such as `OPENAI_API_KEY`, set it in the command's environment, as CI does. The app's new service keys belong in `src/__tests__/setup/service-key-guard.ts`. This does not cover `DATABASE_URL`: the suites delete rows, so always point it at a throwaway database.
+
 ### Network Tests Behavior
 
 **Local Development:**

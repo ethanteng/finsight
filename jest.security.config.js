@@ -13,7 +13,12 @@ module.exports = {
     // configs are deleted.
     '**/__tests__/integration/complete-security-suite.test.ts'
   ],
+  testPathIgnorePatterns: [
+    '/node_modules/',
+    '<rootDir>/.claude/worktrees/', // other checkouts' stale copies of these suites
+  ],
   setupFilesAfterEnv: [
+    '<rootDir>/src/__tests__/setup/live-stripe-key-check.ts',
     '<rootDir>/src/__tests__/integration/security-test-setup.ts',
     // Security suites import testPrisma from test-database-ci; use the same module here
     // so hooks register once and privacySettings is cleared before user deletes.

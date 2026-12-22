@@ -1,5 +1,6 @@
 import { config } from 'dotenv';
 import { resolve } from 'path';
+import { blockRealServiceKeys } from './service-key-guard';
 
 // Load .env.test file for integration tests (if it exists)
 try {
@@ -8,6 +9,9 @@ try {
 } catch (error) {
   console.log('⚠️ .env.test file not found, using environment variables from CI/CD');
 }
+
+// Before anything loads .env or .env.local: see service-key-guard.ts.
+blockRealServiceKeys();
 
 /*
  * `/auth/register` meters every attempt (see REGISTER_RATE_LIMIT). Integration

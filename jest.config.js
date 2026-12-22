@@ -15,7 +15,10 @@ module.exports = {
   ],
   globalSetup: '<rootDir>/src/__tests__/setup/unit-worker-database.ts',
   setupFiles: ['<rootDir>/src/__tests__/setup/unit-worker-env.ts'],
-  setupFilesAfterEnv: ['<rootDir>/src/__tests__/unit/setup.ts'],
+  setupFilesAfterEnv: [
+    '<rootDir>/src/__tests__/setup/live-stripe-key-check.ts',
+    '<rootDir>/src/__tests__/unit/setup.ts'
+  ],
   testTimeout: 30000,
   // Jest's sandbox intercepts every lookup of a global, and the retirement
   // engine reads `Math` millions of times per run. Passing it into each module
