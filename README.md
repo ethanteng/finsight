@@ -128,7 +128,7 @@ Dataset refresh changes versioned analytical inputs; review the generated diff. 
 ## Stack, operations, and delivery
 
 - **Backend:** Node.js/TypeScript, Express 5, Prisma 6, PostgreSQL; JWT authentication and bcrypt password hashing. CI uses Node 20 and PostgreSQL 16.
-- **Web:** Next.js 15.5.12 App Router, React 19.1.2, TypeScript, Tailwind CSS 3, Radix primitives, Recharts/Chart.js, and Markdown rendering.
+- **Web:** Next.js 15.5.31 App Router, React 19.1.2, TypeScript, Tailwind CSS 3, Radix primitives, Recharts/Chart.js, and Markdown rendering.
 - **Persistence:** Prisma models cover connections, accounts, transactions, canonical snapshots/history, conversations/evidence, retirement analyses, market/security caches, subscriptions, and calculator leads. Profile context and direct Public credentials use AES-256-GCM; selected financial context is sent to the configured AI providers.
 - **Supporting services:** Stripe billing; Resend transactional/result emails; MailerLite subscriber/lead sync; Ghost blog content. GA4 browser and Measurement Protocol events plus GA4 BigQuery reporting adapters support marketing analysis. These paths require their own configuration.
 - **Scheduled work:** the web process schedules market-news refresh every four hours, reusing one evidence batch across tiers, and MailerLite sync at 03:00 America/New_York. [The external financial-refresh script](scripts/refresh-transactions.js) handles transaction, home-value, and snapshot refresh with a database lease and recorded job status; its Render schedule is configured outside this repo.
