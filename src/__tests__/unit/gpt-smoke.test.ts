@@ -27,7 +27,7 @@ describe('GPT Model Smoke Test', () => {
     }
 
     // Check that we have the expected model configuration
-    const expectedModel = 'gpt-4o';
+    const expectedModel = 'gpt-6-luna';
     console.log('🤖 Expected model:', expectedModel);
     
     // This test validates that our model configuration is correct
@@ -36,7 +36,7 @@ describe('GPT Model Smoke Test', () => {
     // - Unsupported model references
     // - Configuration mismatches
     
-    expect(expectedModel).toBe('gpt-4o');
+    expect(expectedModel).toBe('gpt-6-luna');
     console.log('✅ Model configuration is correct');
   });
 

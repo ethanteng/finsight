@@ -1,5 +1,10 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { UserTier } from '../data/types';
+import {
+  getActiveModel,
+  getActiveNumericGenerationSetting,
+  loadModelConfig,
+} from '../openai/model-config';
 import { MarketNewsData } from './aggregator';
 import {
   buildSynthesisSecurityRules,
@@ -16,7 +21,6 @@ import crypto from 'crypto';
 const MAX_SYNTHESIS_DATA_CHARACTERS = 60_000;
 
 const GEMINI_API_KEY = process.env.GOOGLE_AI_API_KEY || process.env.GEMINI_API_KEY || '';
-const DEFAULT_MODEL = process.env.GEMINI_MARKET_SYNTHESIS_MODEL || 'gemini-2.5-flash';
 
 export interface MarketNewsContext {
   id: string;
@@ -90,11 +94,16 @@ export class MarketNewsSynthesizer {
 
     // Generate AI synthesis via Gemini
     const client = getClient();
+    // The refresh runs on a schedule, outside the Ask pipeline, so nothing else
+    // has loaded this.
+    await loadModelConfig();
+    const temperature = getActiveNumericGenerationSetting('marketSynthesis', 'temperature');
+    const maxOutputTokens = getActiveNumericGenerationSetting('marketSynthesis', 'maxOutputTokens');
     const model = client.getGenerativeModel({
-      model: DEFAULT_MODEL,
+      model: getActiveModel('marketSynthesis'),
       generationConfig: {
-        temperature: 0.3,
-        maxOutputTokens: 65536  // Model limit for gemini-2.5-flash; ensures full market context
+        ...(temperature === null ? {} : { temperature }),
+        ...(maxOutputTokens === null ? {} : { maxOutputTokens }),
       }
     });
 

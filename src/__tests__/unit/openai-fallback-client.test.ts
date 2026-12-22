@@ -22,6 +22,7 @@ describe('askOpenAIWithPreparedPrompt', () => {
   it('reuses the prepared prompt with the strict schema and the shared output-token default', async () => {
     process.env.OPENAI_API_KEY = 'test-key';
     delete process.env.ASK_LINC_MAX_OUTPUT_TOKENS;
+    delete process.env.OPENAI_FALLBACK_MODEL;
     const constructor = OpenAI as unknown as jest.Mock;
     const client = new OpenAI({ apiKey: 'inspection-only' }) as any;
     constructor.mockImplementationOnce(() => client);
@@ -32,7 +33,8 @@ describe('askOpenAIWithPreparedPrompt', () => {
     await askOpenAIWithPreparedPrompt('system prompt', 'user message');
 
     expect(client.chat.completions.create).toHaveBeenCalledWith(expect.objectContaining({
-      max_tokens: 16_000,
+      // The name the default model takes; it answers 400 to `max_tokens`.
+      max_completion_tokens: 16_000,
       response_format: expect.objectContaining({ type: 'json_schema' }),
       messages: [
         { role: 'system', content: 'system prompt' },

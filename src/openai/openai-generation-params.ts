@@ -9,7 +9,10 @@ import {
 } from './model-config';
 
 /** The OpenAI slots — the ones whose calls take these parameters. */
-export type OpenAISlotId = Extract<ModelSlotId, 'fallback' | 'profile' | 'contextPlanner'>;
+export type OpenAISlotId = Extract<
+  ModelSlotId,
+  'fallback' | 'profile' | 'contextPlanner' | 'transactionCategorization'
+>;
 
 /**
  * SDK 5.23 types effort as minimal through high; OpenAI has since added

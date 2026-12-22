@@ -182,7 +182,7 @@ The API returns:
 |----------|----------|---------|
 | `ANTHROPIC_API_KEY` | Yes | Claude Sonnet API key |
 | `OPENAI_API_KEY` | Yes | OpenAI semantic preflight and provider fallback API key |
-| `OPENAI_FALLBACK_MODEL` | No | Override OpenAI fallback model (default: `gpt-4o`) |
+| `OPENAI_FALLBACK_MODEL` | No | Override OpenAI fallback model (default: `gpt-6.2-sol`) |
 | `ENABLE_RESPONSE_VALIDATION` | No | Set to `true` for Gemini validation (default: `false`) |
 | `GOOGLE_AI_API_KEY` or `GEMINI_API_KEY` | No | For Gemini validation when enabled |
 | `GEMINI_VALIDATION_MODEL` | No | Override Gemini model (default: `gemini-3-flash-preview`) |

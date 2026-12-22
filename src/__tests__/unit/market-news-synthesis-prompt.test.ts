@@ -108,3 +108,31 @@ describe('market news synthesis prompt', () => {
     expect(prompt).toContain('Fed holds');
   });
 });
+
+describe('market news synthesis model', () => {
+  it('calls a model Google still serves, with the ceiling the full summary needs', async () => {
+    // The scheduled refresh is the only caller, so nothing on the Ask path
+    // would notice this pointing at a retired model.
+    process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || 'dummy_gemini_key';
+    delete process.env.GEMINI_MARKET_SYNTHESIS_MODEL;
+    const getGenerativeModel = jest.fn(() => ({
+      generateContent: jest.fn().mockResolvedValue({ response: { text: () => 'Summary' } }),
+    }));
+    jest.resetModules();
+    jest.doMock('@google/generative-ai', () => ({
+      GoogleGenerativeAI: jest.fn(() => ({ getGenerativeModel })),
+    }));
+    jest.doMock('../../prisma-client', () => ({
+      getPrismaClient: () => ({ aiPromptConfig: { findUnique: jest.fn().mockResolvedValue(null) } }),
+    }));
+    const { MarketNewsSynthesizer: Synthesizer } = await import('../../market-news/synthesizer');
+
+    const context = await new Synthesizer().synthesizeMarketContext([indicatorItem()], UserTier.PREMIUM);
+
+    expect(context.contextText).toBe('Summary');
+    expect(getGenerativeModel).toHaveBeenCalledWith({
+      model: 'gemini-3.5-flash-lite',
+      generationConfig: { temperature: 0.3, maxOutputTokens: 65536 },
+    });
+  });
+});
