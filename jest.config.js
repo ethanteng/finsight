@@ -17,6 +17,11 @@ module.exports = {
   setupFiles: ['<rootDir>/src/__tests__/setup/unit-worker-env.ts'],
   setupFilesAfterEnv: ['<rootDir>/src/__tests__/unit/setup.ts'],
   testTimeout: 30000,
+  // Jest's sandbox intercepts every lookup of a global, and the retirement
+  // engine reads `Math` millions of times per run. Passing it into each module
+  // takes the Ask Linc evaluation from about 96 seconds to 9. It is the same
+  // object, so spying on Math still works.
+  sandboxInjectedGlobals: ['Math'],
   // Files run in parallel: each worker has its own database schema (see
   // unit-worker-database.ts), so one file's table wipe never reaches another's
   // rows. 4 is the hosted CI runner's vCPU count.
