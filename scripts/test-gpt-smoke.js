@@ -18,7 +18,7 @@ require('dotenv').config();
  * 
  * Environment Variables:
  *   OPENAI_API_KEY - Your OpenAI API key
- *   OPENAI_MODEL - Model to test (defaults to gpt-4o)
+ *   OPENAI_MODEL - Model to test (defaults to gpt-6-luna)
  */
 
 const OpenAI = require('openai');
@@ -29,12 +29,14 @@ function getModelParams(model, maxTokens) {
     model
   };
 
-  // GPT-5 has different parameter requirements
-  if (model.startsWith('gpt-5')) {
+  // GPT-5 and later have different parameter requirements
+  if (/^gpt-([5-9]|\d{2,})/.test(model)) {
     return { 
       ...baseParams, 
-      max_completion_tokens: maxTokens
-      // GPT-5 only supports default temperature (1), so we don't set it
+      // These models only support their default temperature, so we don't set it.
+      // The ceiling also covers reasoning, which these short checks don't need.
+      max_completion_tokens: maxTokens,
+      reasoning_effort: 'low'
     };
   } else {
     return { 
@@ -51,7 +53,7 @@ async function testGPTSmoke() {
 
   // Check environment
   const apiKey = process.env.OPENAI_API_KEY;
-  const model = process.env.OPENAI_MODEL || 'gpt-4o';
+  const model = process.env.OPENAI_MODEL || 'gpt-6-luna';
   
   if (!apiKey) {
     console.error('❌ OPENAI_API_KEY environment variable is required');

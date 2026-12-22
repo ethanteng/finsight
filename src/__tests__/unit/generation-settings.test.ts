@@ -43,7 +43,8 @@ describe('generation settings', () => {
     it('keeps each OpenAI call on the temperature it was hardcoded with', () => {
       expect(openAIGenerationParams('fallback', 'gpt-4o')).toEqual({ temperature: 0.2, max_tokens: 16_000 });
       expect(openAIGenerationParams('profile', 'gpt-4o')).toEqual({ temperature: 0.1 });
-      expect(openAIGenerationParams('contextPlanner', 'gpt-4o')).toEqual({ temperature: 0, max_tokens: 1500 });
+      expect(openAIGenerationParams('contextPlanner', 'gpt-4o')).toEqual({ temperature: 0, max_tokens: 4000 });
+      expect(openAIGenerationParams('transactionCategorization', 'gpt-4o')).toEqual({ temperature: 0.1, max_tokens: 500 });
     });
 
     it('sends Gemini nothing, as the validator did before these settings existed', () => {
@@ -83,7 +84,7 @@ describe('generation settings', () => {
     // planning into "include every pack" until someone read the logs.
     it('renames the ceiling for models that only take max_completion_tokens', () => {
       expect(openAIGenerationParams('contextPlanner', 'gpt-5.6-sol'))
-        .toEqual({ max_completion_tokens: 1500 });
+        .toEqual({ max_completion_tokens: 4000, reasoning_effort: 'low' });
       expect(openAIGenerationParams('fallback', 'o3-mini'))
         .toEqual({ max_completion_tokens: 16_000 });
     });
@@ -92,26 +93,26 @@ describe('generation settings', () => {
       // Model ids accept `:` and `/` (see MODEL_ID_PATTERN). A prefixed GPT-5
       // id used to keep sending max_tokens and 400 every call.
       expect(openAIGenerationParams('contextPlanner', 'ft:gpt-5-mini:org:label:abc123'))
-        .toEqual({ max_completion_tokens: 1500 });
+        .toEqual({ max_completion_tokens: 4000, reasoning_effort: 'low' });
       expect(openAIGenerationParams('fallback', 'openai/o3-mini'))
         .toEqual({ max_completion_tokens: 16_000 });
       expect(openAIGenerationParams('contextPlanner', 'openai/gpt-4.1'))
-        .toEqual({ temperature: 0, max_tokens: 1500 });
+        .toEqual({ temperature: 0, max_tokens: 4000 });
     });
 
     it('drops a temperature those models cannot honour instead of failing the call', () => {
       expect(openAIGenerationParams('contextPlanner', 'gpt-5.6-sol')).not.toHaveProperty('temperature');
-      expect(openAIGenerationParams('profile', 'gpt-5-mini')).toEqual({});
+      expect(openAIGenerationParams('profile', 'gpt-5-mini')).toEqual({ reasoning_effort: 'low' });
     });
 
     it('leaves the older models on the names they take', () => {
       expect(openAIGenerationParams('contextPlanner', 'gpt-4.1'))
-        .toEqual({ temperature: 0, max_tokens: 1500 });
+        .toEqual({ temperature: 0, max_tokens: 4000 });
     });
 
     it('still omits a ceiling set to off on a renamed model', () => {
       setActiveGenerationSettings({ contextPlanner: { maxOutputTokens: OMIT_SETTING } });
-      expect(openAIGenerationParams('contextPlanner', 'gpt-5.6-sol')).toEqual({});
+      expect(openAIGenerationParams('contextPlanner', 'gpt-5.6-sol')).toEqual({ reasoning_effort: 'low' });
     });
   });
 
@@ -152,10 +153,14 @@ describe('generation settings', () => {
   });
 
   describe('reasoning effort and thinking level', () => {
-    it('ships off, so no slot changes until an admin picks a level', () => {
-      for (const slot of ['fallback', 'profile', 'contextPlanner'] as const) {
-        expect(openAIGenerationParams(slot, 'gpt-6.2-sol')).not.toHaveProperty('reasoning_effort');
-      }
+    it('ships a low level for the small structured calls and leaves the rest to the model', () => {
+      // These models default to medium, whose reasoning is billed against the
+      // same ceiling as the reply and can leave a short JSON answer truncated.
+      expect(openAIGenerationParams('profile', 'gpt-6-luna')).toEqual({ reasoning_effort: 'low' });
+      expect(openAIGenerationParams('contextPlanner', 'gpt-6.2-sol')).toMatchObject({ reasoning_effort: 'low' });
+      expect(openAIGenerationParams('transactionCategorization', 'gpt-6-luna'))
+        .toEqual({ max_completion_tokens: 500, reasoning_effort: 'none' });
+      expect(openAIGenerationParams('fallback', 'gpt-6.2-sol')).not.toHaveProperty('reasoning_effort');
       expect(getActiveGenerationSetting('validation', 'thinkingLevel')).toBe(OMIT_SETTING);
     });
 
@@ -172,7 +177,7 @@ describe('generation settings', () => {
 
     it('drops a stored level the setting does not offer', () => {
       setActiveGenerationSettings({ profile: { reasoningEffort: 'turbo' }, validation: { thinkingLevel: 'max' } });
-      expect(getActiveGenerationSetting('profile', 'reasoningEffort')).toBe(OMIT_SETTING);
+      expect(getActiveGenerationSetting('profile', 'reasoningEffort')).toBe('low');
       expect(getActiveGenerationSetting('validation', 'thinkingLevel')).toBe(OMIT_SETTING);
     });
 

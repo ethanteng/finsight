@@ -24,6 +24,7 @@ describe('model config', () => {
     resetModelConfigCache();
     delete process.env.OPENAI_FALLBACK_MODEL;
     delete process.env.GEMINI_VALIDATION_MODEL;
+    delete process.env.GEMINI_MARKET_SYNTHESIS_MODEL;
   });
 
   afterAll(() => {
@@ -33,7 +34,7 @@ describe('model config', () => {
   describe('resolution order', () => {
     it('falls back to the shipped default with no override and no env var', () => {
       expect(getActiveModel('analysis')).toBe('claude-sonnet-5');
-      expect(getActiveModel('profile')).toBe('gpt-4o');
+      expect(getActiveModel('profile')).toBe('gpt-6-luna');
     });
 
     it('prefers the environment variable over the shipped default', () => {
@@ -68,9 +69,9 @@ describe('model config', () => {
       });
 
       expect(getActiveModel('analysis')).toBe('claude-opus-4-8');
-      expect(getActiveModel('fallback')).toBe('gpt-4o');
+      expect(getActiveModel('fallback')).toBe('gpt-6.2-sol');
       expect(getActiveModel('validation')).toBe('gemini-3-flash-preview');
-      expect(getActiveModel('profile')).toBe('gpt-4o');
+      expect(getActiveModel('profile')).toBe('gpt-6-luna');
     });
 
     it('rejects values that are clearly not model ids', () => {
@@ -89,7 +90,22 @@ describe('model config', () => {
 
     it('offers semantic context planning as a configurable slot', () => {
       const slot = MODEL_SLOTS.find(entry => entry.id === 'contextPlanner');
-      expect(slot).toMatchObject({ provider: 'openai', shippedDefault: 'gpt-4o' });
+      expect(slot).toMatchObject({ provider: 'openai', shippedDefault: 'gpt-6-luna' });
+    });
+
+    it('ships no model its provider has retired or scheduled for retirement', () => {
+      // OpenAI shuts these down on 2027-01-14; Google rerouted 2.5 Flash on
+      // 2026-12-01. A shipped default is what runs when the config row cannot
+      // be read, so a retired one fails exactly when nothing else can help.
+      for (const slot of MODEL_SLOTS) {
+        expect(slot.shippedDefault).not.toMatch(/^(gpt-4o|gpt-4\.1|gemini-2\.5-flash$)/);
+      }
+    });
+
+    it('keeps the environment variable the market summary already honoured', () => {
+      expect(getActiveModel('marketSynthesis')).toBe('gemini-3.5-flash-lite');
+      process.env.GEMINI_MARKET_SYNTHESIS_MODEL = 'gemini-from-env';
+      expect(getActiveModel('marketSynthesis')).toBe('gemini-from-env');
     });
 
     it('maps a legacy retirementInputs override onto contextPlanner', () => {
@@ -127,7 +143,7 @@ describe('model config', () => {
 
       await loadModelConfig(true);
 
-      expect(getActiveModel('profile')).toBe('gpt-4o');
+      expect(getActiveModel('profile')).toBe('gpt-6-luna');
     });
   });
 

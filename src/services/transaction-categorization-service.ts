@@ -6,6 +6,8 @@
  */
 
 import OpenAI from 'openai';
+import { getActiveModel, loadModelConfig } from '../openai/model-config';
+import { createChatCompletion, openAIGenerationParams } from '../openai/openai-generation-params';
 import { resolveCanonicalTransactionType } from './canonical-transaction-adapter';
 import {
   isCanonicalTransactionType,
@@ -96,7 +98,6 @@ interface GPTCategorizationResponse {
 }
 
 export class TransactionCategorizationService {
-  private readonly gptModel = 'gpt-4o-mini';
   private readonly confidenceThreshold = 0.7;
 
   /**
@@ -246,8 +247,11 @@ Respond with ONLY a valid JSON object in this exact format (no markdown, no expl
   "reason": "brief explanation"
 }`;
 
-      const response = await openai.chat.completions.create({
-        model: this.gptModel,
+      // Syncs run outside the Ask pipeline, so nothing else has loaded this.
+      await loadModelConfig();
+      const model = getActiveModel('transactionCategorization');
+      const response = await createChatCompletion(openai, {
+        model,
         messages: [
           {
             role: 'system',
@@ -258,8 +262,7 @@ Respond with ONLY a valid JSON object in this exact format (no markdown, no expl
             content: prompt
           }
         ],
-        temperature: 0.1, // Low temperature for consistency
-        max_tokens: 150
+        ...openAIGenerationParams('transactionCategorization', model),
       });
 
       const content = response.choices[0]?.message?.content;

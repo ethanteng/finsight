@@ -22,7 +22,9 @@ export type ModelSlotId =
   | 'validation'
   | 'profile'
   | 'contextPlanner'
-  | 'calculatorNarrative';
+  | 'calculatorNarrative'
+  | 'transactionCategorization'
+  | 'marketSynthesis';
 
 export interface ModelSlotMeta {
   id: ModelSlotId;
@@ -85,7 +87,10 @@ export const MODEL_SLOTS: ModelSlotMeta[] = [
     description:
       'Takes over when the primary provider errors or is unavailable. Must support JSON schema structured output.',
     envVar: 'OPENAI_FALLBACK_MODEL',
-    shippedDefault: 'gpt-4o',
+    // This and the OpenAI defaults below replaced gpt-4o, which OpenAI shuts
+    // down on 2027-01-14. A default is what runs when the config row cannot be
+    // read, so it has to be a model that is still served.
+    shippedDefault: 'gpt-6.2-sol',
   },
   {
     id: 'validation',
@@ -102,7 +107,7 @@ export const MODEL_SLOTS: ModelSlotMeta[] = [
     provider: 'openai',
     description:
       'Reads only the user message and extracts bounded, explicitly stated biographical details for “What Linc remembers about you.” The selected model must support strict JSON-schema outputs.',
-    shippedDefault: 'gpt-4o',
+    shippedDefault: 'gpt-6-luna',
   },
   {
     id: 'calculatorNarrative',
@@ -119,7 +124,26 @@ export const MODEL_SLOTS: ModelSlotMeta[] = [
     provider: 'openai',
     description:
       'The preflight half of context planning: reads every turn in the active decision, selects the initial data packs, plans standalone public search queries, and extracts stated retirement inputs. The primary analysis model performs the second, tool-based pack and query audit. Must support JSON schema structured output.',
-    shippedDefault: 'gpt-4o',
+    // Every question waits on this call. On the same question gpt-6-luna took
+    // about as long as the gpt-4o it replaced, and gpt-6.2-sol three times that.
+    shippedDefault: 'gpt-6-luna',
+  },
+  {
+    id: 'transactionCategorization',
+    label: 'Transaction categorization',
+    provider: 'openai',
+    description:
+      'Sorts a synced transaction into income, expense, transfer and so on when the bank\'s own category does not settle it. The result is saved on the transaction, and when this model fails the bank category is used instead, so a retired model here shows up as wrong categories rather than as an error.',
+    shippedDefault: 'gpt-6-luna',
+  },
+  {
+    id: 'marketSynthesis',
+    label: 'Market news summary',
+    provider: 'google',
+    description:
+      'Turns the scheduled batch of market data and headlines into the market context every user on a tier shares. When it fails, the last good summary stays in place.',
+    envVar: 'GEMINI_MARKET_SYNTHESIS_MODEL',
+    shippedDefault: 'gemini-3.5-flash-lite',
   },
 ];
 
@@ -252,8 +276,9 @@ function temperatureSetting(shippedDefault: string, description: string): Genera
  * Which levels a model accepts varies by model and is not published in a form
  * the application can read, so every level the provider documents is offered
  * and a rejected one is handled at the call: dropped, the call retried without
- * it, and the rejection reported to Sentry. Off by default, so a slot keeps the
- * model's own default until an admin asks for something else.
+ * it, and the rejection reported to Sentry. Off unless the slot ships a level,
+ * which the small structured calls do: their models default to `medium`, whose
+ * reasoning costs time and can use up the output ceiling before the reply.
  */
 const LEVEL_REJECTION_NOTE =
   ' Each model accepts only some levels; one it rejects is dropped, the call is retried without it, and the rejection is reported to Sentry.'
@@ -264,7 +289,10 @@ const LEVEL_REJECTION_NOTE =
  * for the small structured calls; this is how an admin moving a slot to one of
  * them keeps the call as fast as the model it replaced.
  */
-function reasoningEffortSetting(description: string): GenerationSettingMeta {
+function reasoningEffortSetting(
+  description: string,
+  shippedDefault: string = OMIT_SETTING
+): GenerationSettingMeta {
   return {
     id: 'reasoningEffort',
     label: 'Reasoning effort',
@@ -274,7 +302,7 @@ function reasoningEffortSetting(description: string): GenerationSettingMeta {
     kind: 'enum',
     options: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
     omittable: true,
-    shippedDefault: OMIT_SETTING,
+    shippedDefault,
   };
 }
 
@@ -354,7 +382,8 @@ export const SLOT_GENERATION_SETTINGS: Record<ModelSlotId, GenerationSettingMeta
         + 'or incomplete output instead of storing it.' + OPENAI_CEILING_NOTE,
     }),
     reasoningEffortSetting(
-      'How much the model reasons before extracting details. This is a small, frequent task, so the lowest level the model accepts is usually right.'
+      'How much the model reasons before extracting details. This is a small, frequent task, so the lowest level the model accepts is usually right.',
+      'low'
     ),
   ],
   calculatorNarrative: [
@@ -379,7 +408,8 @@ export const SLOT_GENERATION_SETTINGS: Record<ModelSlotId, GenerationSettingMeta
         + 'and extracted inputs should be stable.' + OPENAI_TEMPERATURE_NOTE
     ),
     maxOutputTokensSetting({
-      shippedDefault: '1500',
+      // Covers the default model's reasoning as well as the plan itself.
+      shippedDefault: '4000',
       omittable: true,
       label: OPENAI_CEILING_LABEL,
       description:
@@ -387,8 +417,36 @@ export const SLOT_GENERATION_SETTINGS: Record<ModelSlotId, GenerationSettingMeta
         + OPENAI_CEILING_NOTE,
     }),
     reasoningEffortSetting(
-      'How much the planner reasons before choosing context. It runs before every answer, so each level up adds to how long every question waits.'
+      'How much the planner reasons before choosing context. It runs before every answer, so each level up adds to how long every question waits.',
+      'low'
     ),
+  ],
+  transactionCategorization: [
+    temperatureSetting(
+      '0.1',
+      'How much the category varies between identical transactions.' + OPENAI_TEMPERATURE_NOTE
+    ),
+    maxOutputTokensSetting({
+      shippedDefault: '500',
+      omittable: true,
+      label: OPENAI_CEILING_LABEL,
+      description:
+        'Ceiling on one category. The response is a one-line JSON object; a truncated one is discarded and the bank category used.'
+        + OPENAI_CEILING_NOTE,
+    }),
+    reasoningEffortSetting(
+      'How much the model reasons before choosing a category. It runs once per unsettled transaction during a sync, so none is usually right.',
+      'none'
+    ),
+  ],
+  marketSynthesis: [
+    temperatureSetting('0.3', 'How much the wording varies between identical batches of market data.'),
+    maxOutputTokensSetting({
+      shippedDefault: '65536',
+      omittable: true,
+      description:
+        'Ceiling on one market summary. The shipped value is the default model\'s own limit, so the full summary fits.',
+    }),
   ],
 };
 
