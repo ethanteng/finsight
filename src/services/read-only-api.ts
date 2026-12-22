@@ -8,13 +8,17 @@
  */
 
 import { calendarDateFrom, addDays, type CalendarDate } from '../cash-flow/calendar';
+import type { SnapshotStatus } from '../domain/financial-truth';
 import { calendarDateInTimeZone, observationDateForCalendarDate } from '../domain/time-zone';
+import type { BalanceKind } from '../openai/linked-data';
 import { getPrismaClient } from '../prisma-client';
+import { classifyAccount } from './account-classifier';
+import { accountValuesForHistory } from './account-value-history';
 import { toCanonicalTransaction } from './canonical-transaction-adapter';
 import { FinancialHistoryService } from './financial-history-service';
 import { getFinancialSnapshotForAnalysis } from './financial-snapshot-persistence';
 import { loadFinancesOverview } from './finances-overview-loader';
-import { accountId } from './finances-overview-service';
+import { accountId, type FinancesAccount } from './finances-overview-service';
 import { loadLiveAccountNames } from './live-account-names';
 
 /** How far back history goes when the caller names no start. */
@@ -29,11 +33,61 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
-/** Current totals and accounts, as the Finances page shows them. Null before the first snapshot. */
+const BALANCE_KINDS: readonly BalanceKind[] = ['cash', 'investments', 'debt'];
+
+function balanceKind(account: FinancesAccount): BalanceKind | null {
+  const { isCash, isInvestment, isDebt } = classifyAccount(account);
+  if (isInvestment) return 'investments';
+  if (isDebt) return 'debt';
+  return isCash ? 'cash' : null;
+}
+
+/** The kinds of balance at least one account has a value for, given each account's recorded value. */
+function kindsWithValue(accounts: readonly FinancesAccount[], values: unknown): Set<BalanceKind> {
+  const recorded = values && typeof values === 'object' ? values as Record<string, { value?: unknown } | null> : {};
+  const kinds = new Set<BalanceKind>();
+  for (const account of accounts) {
+    const kind = balanceKind(account);
+    if (kind && typeof recorded[accountId(account)]?.value === 'number') kinds.add(kind);
+  }
+  return kinds;
+}
+
+/**
+ * The totals, with the ones nothing reports to as null.
+ *
+ * The stored totals start at zero, so a zero is only a fact when an account of
+ * that kind had a value to add: with none linked or entered, or none that could
+ * be read, it is an empty connection. A total that is not zero came from
+ * somewhere and stands. Ask Linc's own answers draw the same line
+ * (`linkedOverview`). Net worth is stated from the kinds that are known and
+ * says which it leaves out; with none known there is no net worth to state.
+ */
+function knownTotals(totals: Record<BalanceKind | 'netWorth', number>, known: ReadonlySet<BalanceKind>) {
+  const total = (kind: BalanceKind) => (totals[kind] !== 0 || known.has(kind) ? totals[kind] : null);
+  const netWorthLeavesOut = BALANCE_KINDS.filter(kind => total(kind) === null);
+  return {
+    netWorth: netWorthLeavesOut.length === BALANCE_KINDS.length ? null : totals.netWorth,
+    netWorthLeavesOut,
+    cash: total('cash'),
+    investments: total('investments'),
+    debt: total('debt'),
+  };
+}
+
+/** Current totals and accounts, from the Finances page's own loader. Null before the first snapshot. */
 export async function getApiSummary(userId: string) {
   const loaded = await loadFinancesOverview(userId);
   if ('missing' in loaded) return null;
   const { revision, financialOverview, accountGroups, warnings, connectionHealth } = loaded.overview;
+
+  const { cash, investments, debt, other } = accountGroups;
+  const sourceAccounts = [cash, investments, debt, other].flatMap(group => group.accounts);
+  const known = kindsWithValue(sourceAccounts, accountValuesForHistory(
+    sourceAccounts,
+    Object.fromEntries(sourceAccounts.map(account => [accountId(account), account.displayBalance])),
+    revision.reportingCurrency
+  ));
 
   const accounts = (['cash', 'investments', 'debt', 'other'] as const).flatMap(group =>
     accountGroups[group].accounts.map((account: any) => ({
@@ -55,11 +109,14 @@ export async function getApiSummary(userId: string) {
     currency: revision.reportingCurrency,
     status: revision.status,
     asOf: revision.newestSourceAsOf,
+    oldestSourceAsOf: revision.asOf,
     computedAt: revision.computedAt,
-    netWorth: financialOverview.netWorth,
-    cash: financialOverview.totalCash,
-    investments: financialOverview.totalInvestments,
-    debt: financialOverview.totalDebt,
+    ...knownTotals({
+      netWorth: financialOverview.netWorth,
+      cash: financialOverview.totalCash,
+      investments: financialOverview.totalInvestments,
+      debt: financialOverview.totalDebt,
+    }, known),
     homeValue: financialOverview.homeValue,
     accounts,
     warnings: [
@@ -76,9 +133,22 @@ export async function getApiSummary(userId: string) {
   };
 }
 
-/** One point per recorded day, oldest first. A day with no record is absent, never filled in. */
+const HISTORY_WARNINGS: Partial<Record<SnapshotStatus, string>> = {
+  partial: 'Some connected sources were unavailable when this day was recorded, so its totals may be missing accounts or balances.',
+  unavailable: 'Connected-source data was unavailable when this day was recorded.',
+};
+
+/**
+ * One point per recorded day, oldest first, each with how complete and how old
+ * its sources were: a day recorded during an outage can be missing an account,
+ * which would otherwise read as a loss. A day with no record is absent, never filled in. */
 export async function getApiHistory(userId: string, range: DateRange, now = new Date()) {
-  const user = await getPrismaClient().user.findUnique({ where: { id: userId }, select: { timeZone: true } });
+  const [user, snapshot] = await Promise.all([
+    getPrismaClient().user.findUnique({ where: { id: userId }, select: { timeZone: true } }),
+    // A day records each account's value but not its kind, which only the account itself says.
+    getFinancialSnapshotForAnalysis(userId, { includeAccounts: true }),
+  ]);
+  const accounts = Array.isArray(snapshot?.accounts) ? snapshot.accounts as unknown as FinancesAccount[] : [];
   // Days are the user's own calendar days, which is how history records them.
   const to = range.to ?? calendarDateInTimeZone(now, user?.timeZone ?? 'UTC');
   const from = range.from ?? addDays(to, -DEFAULT_HISTORY_DAYS);
@@ -93,11 +163,19 @@ export async function getApiHistory(userId: string, range: DateRange, now = new 
     points: rows.reverse().map(row => ({
       date: row.observationDate!.toISOString().slice(0, 10),
       currency: row.reportingCurrency,
-      netWorth: row.netWorth,
-      cash: row.totalCash,
-      investments: row.totalInvestments,
-      debt: row.totalDebt,
+      // Null on days recorded before Ask Linc kept it.
+      status: row.status,
+      oldestSourceAsOf: row.asOf?.toISOString() ?? null,
+      ...knownTotals({
+        netWorth: row.netWorth,
+        cash: row.totalCash,
+        investments: row.totalInvestments,
+        debt: row.totalDebt,
+      }, kindsWithValue(accounts, row.accountValues)),
       homeValue: row.homeValue,
+      warnings: Object.entries(HISTORY_WARNINGS)
+        .filter(([status]) => status === row.status)
+        .map(([code, message]) => ({ code, message })),
     })),
   };
 }

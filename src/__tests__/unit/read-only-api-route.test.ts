@@ -142,7 +142,7 @@ describe('GET /api/v1/summary', () => {
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.body).toMatchObject({
       currency: 'USD', netWorth: 20500, cash: 1000, investments: 20000, debt: 500, homeValue: null,
-      computedAt: '2026-12-20T18:00:00.000Z',
+      computedAt: '2026-12-20T18:00:00.000Z', oldestSourceAsOf: '2026-12-20T12:00:00.000Z', netWorthLeavesOut: [],
     });
     expect(response.body.accounts).toEqual([
       { id: 'chk-1', name: 'Everyday checking', institution: 'Bank', group: 'cash', type: 'checking', balance: 1000, currency: 'USD', asOf: '2026-12-20T12:00:00.000Z', isStale: false },
@@ -151,6 +151,51 @@ describe('GET /api/v1/summary', () => {
     ]);
     // Account numbers stay in the app.
     expect(JSON.stringify(response.body)).not.toContain('1234');
+  });
+
+  describe('a zero nothing reports to', () => {
+    const only = (accounts: any[], overview: Record<string, number>) => {
+      snapshot.accounts = accounts;
+      snapshot.meta = { accountDisplayBalances: Object.fromEntries(accounts.map(account => [account.account_id, account.balance.current])) };
+      snapshot.financialOverview = { netWorth: 0, totalCash: 0, totalInvestments: 0, totalDebt: 0, homeValue: null, ...overview };
+    };
+    const usd = (current: number | null) => ({ current, iso_currency_code: 'USD' });
+    const checking = { account_id: 'chk-1', type: 'depository', subtype: 'checking', source: 'plaid', balance: usd(1000) };
+    const card = { account_id: 'card-1', type: 'credit', subtype: 'credit card', source: 'plaid', balance: usd(0) };
+
+    it('is unknown when no account of that kind is linked or entered', async () => {
+      only([checking], { netWorth: 1000, totalCash: 1000 });
+      expect((await get('/api/v1/summary')).body).toMatchObject({
+        netWorth: 1000, cash: 1000, investments: null, debt: null, netWorthLeavesOut: ['investments', 'debt'],
+      });
+    });
+
+    it('is a fact when an account of that kind says so', async () => {
+      only([checking, card], { netWorth: 1000, totalCash: 1000 });
+      expect((await get('/api/v1/summary')).body).toMatchObject({ investments: null, debt: 0, netWorthLeavesOut: ['investments'] });
+    });
+
+    it('is a fact when the user entered it', async () => {
+      only([{ account_id: 'manual-1', name: 'Savings', type: 'depository', subtype: 'savings', source: 'manual', balance: usd(0) }], {});
+      expect((await get('/api/v1/summary')).body).toMatchObject({ netWorth: 0, cash: 0, debt: null });
+    });
+
+    it('is unknown when the only account of that kind has no readable balance, or one in another currency', async () => {
+      only([checking, { ...card, balance: usd(null) }], { netWorth: 1000, totalCash: 1000 });
+      expect((await get('/api/v1/summary')).body.debt).toBeNull();
+      only([checking, { ...card, balance: { current: 80, iso_currency_code: 'EUR' } }], { netWorth: 1000, totalCash: 1000 });
+      expect((await get('/api/v1/summary')).body.debt).toBeNull();
+    });
+
+    it('keeps an overdrawn account at zero cash and its overdraft as debt', async () => {
+      only([{ ...checking, balance: usd(-50) }], { netWorth: -50, totalDebt: 50 });
+      expect((await get('/api/v1/summary')).body).toMatchObject({ netWorth: -50, cash: 0, debt: 50, investments: null });
+    });
+
+    it('leaves no net worth to state when nothing is linked', async () => {
+      only([], {});
+      expect((await get('/api/v1/summary')).body).toMatchObject({ netWorth: null, cash: null, investments: null, debt: null });
+    });
   });
 
   it('says when a connection needs repair, since its balances stop moving', async () => {
@@ -170,19 +215,26 @@ describe('GET /api/v1/summary', () => {
 });
 
 describe('GET /api/v1/history', () => {
+  const row = (day: string, netWorth: number, change: Record<string, unknown> = {}) => ({
+    observationDate: new Date(`${day}T00:00:00.000Z`), reportingCurrency: 'USD', netWorth,
+    status: 'current', asOf: new Date('2026-12-01T09:00:00.000Z'),
+    totalCash: 1, totalInvestments: 2, totalDebt: 3, homeValue: null, ...change,
+  });
+  const points = async () => (await get('/api/v1/history?from=2026-12-01&to=2026-12-02')).body.points;
+
   it('returns the recorded days oldest first, for the range asked', async () => {
-    const row = (day: string, netWorth: number) => ({
-      observationDate: new Date(`${day}T00:00:00.000Z`), reportingCurrency: 'USD', netWorth,
-      totalCash: 1, totalInvestments: 2, totalDebt: 3, homeValue: null,
-    });
     prisma.financialSummaryHistory.findMany.mockResolvedValue([row('2026-12-02', 200), row('2026-12-01', 100)]);
     const response = await get('/api/v1/history?from=2026-12-01&to=2026-12-02');
+    const rest = {
+      currency: 'USD', status: 'current', oldestSourceAsOf: '2026-12-01T09:00:00.000Z',
+      netWorthLeavesOut: [], cash: 1, investments: 2, debt: 3, homeValue: null, warnings: [],
+    };
     expect(response.body).toEqual({
       from: '2026-12-01',
       to: '2026-12-02',
       points: [
-        { date: '2026-12-01', currency: 'USD', netWorth: 100, cash: 1, investments: 2, debt: 3, homeValue: null },
-        { date: '2026-12-02', currency: 'USD', netWorth: 200, cash: 1, investments: 2, debt: 3, homeValue: null },
+        { date: '2026-12-01', netWorth: 100, ...rest },
+        { date: '2026-12-02', netWorth: 200, ...rest },
       ],
     });
     expect(prisma.financialSummaryHistory.findMany.mock.calls[0][0].where).toMatchObject({
@@ -190,6 +242,30 @@ describe('GET /api/v1/history', () => {
       observationKind: 'daily',
       observationDate: { gte: new Date('2026-12-01T00:00:00.000Z'), lte: new Date('2026-12-02T00:00:00.000Z') },
     });
+  });
+
+  it('marks a day recorded while a source was down, so a missing account does not read as a loss', async () => {
+    prisma.financialSummaryHistory.findMany.mockResolvedValue([
+      row('2026-12-02', -2, { status: 'partial', totalInvestments: 0, asOf: null, accountValues: { 'chk-1': { value: 1 }, 'card-1': { value: 3 } } }),
+      row('2026-12-01', 0),
+    ]);
+    const [before, during] = await points();
+    expect(before).toMatchObject({ investments: 2, warnings: [] });
+    expect(during).toMatchObject({
+      status: 'partial', oldestSourceAsOf: null, investments: null, netWorthLeavesOut: ['investments'],
+      warnings: [{ code: 'partial', message: expect.stringContaining('unavailable') }],
+    });
+  });
+
+  it('reports a zero only on a day an account of that kind recorded one', async () => {
+    prisma.financialSummaryHistory.findMany.mockResolvedValue([
+      row('2026-12-02', 1, { totalInvestments: 0, totalDebt: 0, accountValues: { 'chk-1': { value: 1 }, 'card-1': { value: 0 } } }),
+      // Before per-account values were recorded there is nothing to say what a zero was.
+      row('2026-12-01', 1, { status: null, totalInvestments: 0, totalDebt: 0, accountValues: null }),
+    ]);
+    const [older, newer] = await points();
+    expect(newer).toMatchObject({ cash: 1, investments: null, debt: 0 });
+    expect(older).toMatchObject({ status: null, cash: 1, investments: null, debt: null });
   });
 
   it.each(['from=yesterday', 'to=2026-02-30', 'from=2026-12-02&to=2026-12-01', 'from=2026-01-01&from=2026-01-02'])(

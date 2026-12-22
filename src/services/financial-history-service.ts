@@ -79,6 +79,8 @@ export interface HistoricalSnapshot {
   observationKind: string;
   observationReason: string | null;
   timeZone: string;
+  /** Each account's value that day, as `RecordedAccountValues`. Null on rows written before it was recorded. */
+  accountValues: unknown;
 }
 
 function sameDate(left: Date | null, right: Date | null): boolean {
@@ -328,6 +330,7 @@ export class FinancialHistoryService {
       observationKind: string;
       observationReason: string | null;
       timeZone: string;
+      accountValues?: unknown;
     }) => ({
       computedAt: snapshot.computedAt,
       asOf: snapshot.asOf,
@@ -344,6 +347,7 @@ export class FinancialHistoryService {
       observationKind: snapshot.observationKind,
       observationReason: snapshot.observationReason,
       timeZone: snapshot.timeZone,
+      accountValues: snapshot.accountValues ?? null,
     }));
   }
 
@@ -380,6 +384,7 @@ export class FinancialHistoryService {
       observationKind: snapshot.observationKind,
       observationReason: snapshot.observationReason,
       timeZone: snapshot.timeZone,
+      accountValues: snapshot.accountValues ?? null,
     };
   }
 }

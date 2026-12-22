@@ -49,15 +49,18 @@ Each key may make 60 requests a minute (`READ_ONLY_API_RATE_LIMIT`). Dates are
 
 ### `GET /api/v1/summary`
 
-The totals and accounts on the Finances page, from the same loader.
+The accounts and totals behind the Finances page, from the same loader. The page shows $0 for a
+kind of account nobody has linked; here it is `null`.
 
 ```json
 {
   "currency": "USD",
   "status": "current",
   "asOf": "2026-12-20T12:00:00.000Z",
+  "oldestSourceAsOf": "2026-12-19T21:00:00.000Z",
   "computedAt": "2026-12-20T18:00:00.000Z",
   "netWorth": 20500,
+  "netWorthLeavesOut": [],
   "cash": 1000,
   "investments": 20000,
   "debt": 500,
@@ -75,9 +78,13 @@ The totals and accounts on the Finances page, from the same loader.
 
 - `investments` is the portfolio value.
 - `debt`, and the balance of an account in the `debt` group, are positive amounts owed.
-- `null` means unknown, never zero.
+- `null` means unknown, never zero. `cash`, `investments` and `debt` are `null` when no account of
+  that kind is linked or entered, or none of them has a readable balance. `0` means an account says zero.
+- `netWorthLeavesOut` lists which of `cash`, `investments` and `debt` are unknown, so `netWorth` does
+  not include them. `netWorth` is `null` when all three are.
 - `status` is `current`, `stale`, `partial` or `unavailable`, for the snapshot as a whole.
-- `asOf` is when a source last reported something new. Accounts can be older; each has its own `asOf`.
+- `asOf` is when a source last reported something new; `oldestSourceAsOf` is how old the oldest one is.
+  Each account has its own `asOf`. Balances the user entered have no source time and count in neither.
 - `warnings` says what may be missing or out of date, such as `reconnect-required`.
 
 ### `GET /api/v1/history?from=&to=`
@@ -88,13 +95,26 @@ One point per day Ask Linc recorded, oldest first. Defaults to the last 365 days
 {
   "from": "2026-12-01", "to": "2026-12-02",
   "points": [
-    { "date": "2026-12-01", "currency": "USD", "netWorth": 20100, "cash": 900, "investments": 19700, "debt": 500, "homeValue": null }
+    {
+      "date": "2026-12-01", "currency": "USD",
+      "status": "current", "oldestSourceAsOf": "2026-12-01T09:00:00.000Z",
+      "netWorth": 20100, "netWorthLeavesOut": [],
+      "cash": 900, "investments": 19700, "debt": 500, "homeValue": null,
+      "warnings": []
+    }
   ]
 }
 ```
 
 A day with no record is absent rather than filled in. Connecting or removing an account
 moves the totals on that day; it is not a gain or a loss.
+
+- `status`, `oldestSourceAsOf`, `netWorthLeavesOut` and `null` mean what they do in the summary, for
+  that day. `status` is `null` on days recorded before Ask Linc kept it.
+- A `partial` or `unavailable` day carries a warning: a source was down, so an account may be missing
+  from its totals. Do not read the change from the day before as a gain or a loss.
+- A zero is only reported when an account still in Ask Linc recorded a value of that kind that day.
+  Days before per-account values were recorded give `null` instead.
 
 ### `GET /api/v1/transactions?limit=&from=&to=`
 
