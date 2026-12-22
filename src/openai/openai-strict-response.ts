@@ -38,23 +38,52 @@ export const OPENAI_STRICT_RESPONSE_JSON_SCHEMA = {
   },
 } as const;
 
-/** The index just past the array opening at `start`, or -1 when it never closes. */
-function arrayEnd(text: string, start: number): number {
+/** Locate the array's end and the last separator between its entries. */
+function arrayBounds(text: string, start: number): { end: number; lastSeparator: number } {
   let depth = 0;
   let inString = false;
+  let lastSeparator = start + 1;
   for (let i = start; i < text.length; i += 1) {
     const ch = text[i];
     if (inString) {
       if (ch === '\\') i += 1;
       else if (ch === '"') inString = false;
     } else if (ch === '"') inString = true;
-    else if (ch === '[') depth += 1;
-    else if (ch === ']') {
+    else if (ch === '[' || ch === '{') depth += 1;
+    else if (ch === ']' || ch === '}') {
       depth -= 1;
-      if (depth === 0) return i + 1;
-    }
+      if (depth === 0) return { end: i + 1, lastSeparator };
+    } else if (ch === ',' && depth === 1) lastSeparator = i;
   }
-  return -1;
+  return { end: -1, lastSeparator };
+}
+
+function parseArray(text: string): unknown[] | undefined {
+  try {
+    const value: unknown = JSON.parse(text);
+    return Array.isArray(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Recover complete entries without guessing any of a partially written value. */
+function recoverTruncatedArray(text: string, start: number, lastSeparator: number): unknown[] | undefined {
+  const partial = text.slice(start);
+  const completeEntries = parseArray(partial + ']');
+  if (completeEntries) return completeEntries;
+
+  // The last entry may have all its fields and be missing only its closing
+  // brace. Require the full metric so a cut-off numeric token cannot be used.
+  const closed = partial.trimEnd().endsWith('"') ? parseArray(partial + '}]') : undefined;
+  const last = closed?.[closed.length - 1] as Record<string, unknown> | undefined;
+  if (last && typeof last.name === 'string' && typeof last.value === 'number'
+    && typeof last.unit === 'string' && typeof last.provenance === 'string') {
+    return closed;
+  }
+
+  // Otherwise keep the prefix before the incomplete entry (possibly empty).
+  return parseArray(text.slice(start, lastSeparator) + ']');
 }
 
 /**
@@ -78,21 +107,20 @@ function toKeyNumberMap(entries: unknown[]): Record<string, unknown> {
  * Rewrite the `key_numbers` array in a strict-mode reply as the contract's map.
  *
  * Works on the array's own span rather than the parsed reply, so an answer cut
- * off after it still reaches the parser's recovery with its numbers. Anything
- * without a complete array (cut off inside it, already a map, not JSON) is
- * returned unchanged for the parser to handle as it would from Claude.
+ * off after it still reaches the parser's recovery with its numbers. If it is
+ * cut off inside the array, retain complete metrics and close the response
+ * with those metrics. A reply without an array is returned unchanged.
  */
 export function restoreKeyNumberMap(content: string): string {
   // Inside a string value the closing quote would be escaped, so only a key matches.
   const match = /"key_numbers"\s*:\s*(?=\[)/.exec(content);
   if (!match) return content;
   const start = match.index + match[0].length;
-  const end = arrayEnd(content, start);
-  if (end === -1) return content;
-  try {
-    const entries = JSON.parse(content.slice(start, end)) as unknown[];
-    return content.slice(0, start) + JSON.stringify(toKeyNumberMap(entries)) + content.slice(end);
-  } catch {
-    return content;
-  }
+  const { end, lastSeparator } = arrayBounds(content, start);
+  const entries = end === -1
+    ? recoverTruncatedArray(content, start, lastSeparator)
+    : parseArray(content.slice(start, end));
+  if (!entries) return content;
+  const suffix = end === -1 ? '}' : content.slice(end);
+  return content.slice(0, start) + JSON.stringify(toKeyNumberMap(entries)) + suffix;
 }

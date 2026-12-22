@@ -103,12 +103,37 @@ describe('restoreKeyNumberMap', () => {
     expect(wire.response.key_numbers).toEqual({ total_cash: cash });
   });
 
-  it('judges an answer cut off inside the numbers as it judges the map form', () => {
-    const cut = (text: string) => text.slice(0, text.indexOf('"unit"'));
-    const wire = cut(reply([{ name: 'total_cash', ...cash }]));
-    expect(restoreKeyNumberMap(wire)).toBe(wire);
-    expect(parseStructuredResponseWithFormat(wire).format)
-      .toBe(parseStructuredResponseWithFormat(cut(reply({ total_cash: cash }))).format);
+  it.each([0, 1])('recovers a complete metric before the closing array (missing %i item braces)', (missing) => {
+    const wire = reply([{ name: 'total_cash', ...cash }]);
+    const cut = wire.slice(0, wire.indexOf('],"insights"') - missing);
+    expect(parseStructuredResponseWithFormat(restoreKeyNumberMap(cut)))
+      .toEqual(parseStructuredResponseWithFormat(reply({ total_cash: cash }).split(',"insights"')[0] + '}'));
+  });
+
+  it.each([
+    '',
+    '{"name":"months_covered","value":',
+    '{"name":"months_covered","value":6,"unit":"months","provenance":"unclosed',
+    '{"name":"months_covered","value":6',
+    '{"name":"months_covered","unit":"months","provenance":"emergency_fund_months","value":6',
+  ])('drops an incomplete trailing metric (%j) while keeping previous metrics', (tail) => {
+    const summary = 'The VTI ETF, IRA, and CD fell in USD: minus $5, down 5%.';
+    const metric = { value: -5, unit: 'percent', provenance: 'VTI return, [USD] "{net}"' };
+    const wire = reply([{ name: 'return_pct', ...metric }, { name: 'months_covered', ...months }], summary);
+    const cut = wire.slice(0, wire.indexOf('{"name":"months_covered"')) + tail;
+    const recovered = parseStructuredResponseWithFormat(restoreKeyNumberMap(cut));
+    expect(recovered.format).toBe('structured');
+    expect(recovered.response.summary).toBe(summary);
+    expect(recovered.response.key_numbers).toEqual({ return_pct: metric });
+  });
+
+  it.each(['', '{"name":"total_cash","value":24'])('recovers the summary before any complete metrics (%j)', (tail) => {
+    const wire = reply([{ name: 'total_cash', ...cash }]);
+    const cut = wire.slice(0, wire.indexOf('[{"name"') + 1) + tail;
+    const recovered = parseStructuredResponseWithFormat(restoreKeyNumberMap(cut));
+    expect(recovered.format).toBe('structured');
+    expect(recovered.response.summary).toBe('You have six months covered.');
+    expect(recovered.response.key_numbers).toBeUndefined();
   });
 
   it.each(['', 'I cannot answer that.', reply({ total_cash: cash })])('returns %j unchanged', (content) => {
