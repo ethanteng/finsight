@@ -2,12 +2,8 @@
 process.env.GEMINI_API_KEY = process.env.GEMINI_API_KEY || process.env.GOOGLE_AI_API_KEY || 'dummy_gemini_key';
 
 // Mock @google/generative-ai (Gemini) before imports
+const mockGenerateContent = jest.fn();
 jest.mock('@google/generative-ai', () => {
-  const mockGenerateContent = jest.fn().mockResolvedValue({
-    response: {
-      text: () => 'Mock AI response'
-    }
-  });
   const mockGetGenerativeModel = jest.fn().mockReturnValue({
     generateContent: mockGenerateContent
   });
@@ -48,6 +44,12 @@ describe('Market News System', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockGenerateContent.mockReset().mockResolvedValue({
+      response: {
+        candidates: [{ finishReason: 'STOP' }],
+        text: () => 'Mock AI response'
+      }
+    });
     
     // Create mock aggregator instance
     // Shaped like real aggregator output: the manager checks which datasets a
@@ -343,6 +345,22 @@ describe('Market News System', () => {
       await expect(
         manager.updateMarketContext(UserTier.STANDARD)
       ).resolves.not.toThrow();
+    });
+
+    test('keeps every tier unchanged when Gemini returns truncated market context', async () => {
+      (manager as any).aggregator = mockAggregator;
+      mockGenerateContent.mockResolvedValueOnce({
+        response: {
+          candidates: [{ finishReason: 'MAX_TOKENS' }],
+          text: () => 'ECONOMIC INDICATORS:\nInflation: 3.2%',
+        },
+      });
+      const save = jest.spyOn(manager as any, 'saveMarketContext').mockResolvedValue(undefined);
+
+      await expect(manager.updateMarketContexts([UserTier.STARTER, UserTier.STANDARD]))
+        .rejects.toThrow('MAX_TOKENS');
+
+      expect(save).not.toHaveBeenCalled();
     });
 
     test('should fetch one external batch for all scheduled tier contexts', async () => {

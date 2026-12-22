@@ -108,6 +108,11 @@ export class MarketNewsSynthesizer {
     });
 
     const result = await model.generateContent(prompt);
+    // The SDK can return nonempty partial text when the output limit is hit.
+    // Fail the refresh before any tier's last-known-good context is replaced.
+    if (result.response.candidates?.[0]?.finishReason === 'MAX_TOKENS') {
+      throw new Error(`Market news synthesis for ${tier} ended with MAX_TOKENS`);
+    }
     const contextText = result.response.text().trim() || '';
     
     // Extract key events and sources
