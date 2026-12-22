@@ -290,7 +290,7 @@ jobs:
         # flag is consulted.
         continue-on-error: true
         with:
-          file: ./coverage/lcov.info
+          files: ./coverage/lcov.info
           flags: unit
           name: unit-tests
         env:
@@ -449,7 +449,7 @@ jobs:
         # flag is consulted.
         continue-on-error: true
         with:
-          file: ./coverage/lcov.info
+          files: ./coverage/lcov.info
           flags: integration
           name: integration-tests
         env:
