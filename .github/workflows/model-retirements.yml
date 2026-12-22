@@ -1,0 +1,62 @@
+name: AI Model Retirements
+
+# Keeps one GitHub issue about shipped AI models that are retiring.
+#
+# Models were once replaced only after someone happened to read a provider's
+# deprecation page. This reads those pages every week, warns 90 days before a
+# published shutdown date, and also asks each provider whether the model is
+# still served. See docs/ci-cd/DEPENDENCY_AND_MODEL_UPDATES.md.
+#
+# It cannot see models chosen in the admin panel: those are in the production
+# database, which this workflow deliberately has no access to.
+on:
+  schedule:
+    - cron: '30 13 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Print what the issue would say without touching it'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+# Two runs at once could each open an issue.
+concurrency:
+  group: model-retirements
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      # The model slots live beside code that imports the client. No database is
+      # contacted.
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Check shipped models
+        env:
+          # Only used to list models. A missing one skips that provider's live
+          # list; its published retirement dates are still checked.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GOOGLE_AI_API_KEY: ${{ secrets.GOOGLE_AI_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          # Written this way round because an empty string is falsy here:
+          # `dry_run && '' || '--sync-issue'` would sync on a dry run too.
+          SYNC: ${{ !inputs.dry_run && '--sync-issue' || '' }}
+        run: npx ts-node scripts/check-model-retirements.ts $SYNC
