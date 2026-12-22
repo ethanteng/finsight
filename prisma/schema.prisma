@@ -52,6 +52,7 @@ model User {
   transactionCategoryRules     TransactionCategoryRule[]
 
   publicApiCredential PublicApiCredential?
+  apiKeys             ApiKey[]
   acquisition         UserAcquisition?
   productMilestones   ProductMilestone[]
 
@@ -485,6 +486,27 @@ model SubscriptionEvent {
   subscription   Subscription? @relation(fields: [subscriptionId], references: [id])
 
   @@map("subscription_events")
+}
+
+/// A key another app uses to read one account through /api/v1. Read only.
+/// Nothing to do with PublicApiCredential, which is a user's key to Public.com.
+/// See docs/READ_ONLY_API.md.
+model ApiKey {
+  id         String    @id @default(cuid())
+  userId     String
+  name       String
+  /// SHA-256 of the key. The key itself is shown once, at creation, and never stored.
+  keyHash    String    @unique
+  /// The key's first characters, so its owner can tell two keys apart.
+  prefix     String
+  createdAt  DateTime  @default(now())
+  /// Written at most once a minute.
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("api_keys")
 }
 
 /// A Public.com personal API secret, supplied by the user and held encrypted.

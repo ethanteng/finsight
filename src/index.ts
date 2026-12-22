@@ -64,6 +64,7 @@ import { getLatestFinancialSnapshot } from './services/financial-snapshot-persis
 import './snaptrade';
 import { setupSnapTradeRoutes } from './auth/snaptrade-routes';
 import { setupPublicApiRoutes } from './auth/public-api-routes';
+import readOnlyApiRoutes from './routes/v1';
 
 import { getPrismaClient } from './prisma-client';
 import { removePlaidItems, type PlaidItemRemovalSummary } from './services/plaid-item-removal';
@@ -301,6 +302,10 @@ app.get('/health/cron', async (req: Request, res: Response) => {
 });
 
 
+
+// The read-only API other apps use, reached with an API key and never a session.
+// Mounted before optionalAuth, which would try to read the key as a session token.
+app.use('/api/v1', readOnlyApiRoutes);
 
 // Apply optional auth middleware to all routes AFTER health endpoints
 app.use(optionalAuth);

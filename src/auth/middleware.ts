@@ -69,6 +69,50 @@ export async function authenticateUserAllowUnverifiedEmail(
   await authenticate(req, res, next, { allowUnverifiedEmail: true });
 }
 
+interface AccountRefusal {
+  status: number;
+  body: { error: string; code?: string };
+}
+
+/**
+ * Why an account may not use the product, or null when it may.
+ *
+ * Shared by session and API key authentication, so an account locked out of
+ * the app is locked out of the API too.
+ */
+export function accountRefusal(
+  user: { isActive: boolean; subscriptionStatus: string; emailVerificationPending: boolean } | null,
+  options: AuthenticateOptions = {}
+): AccountRefusal | null {
+  if (!user || !user.isActive) {
+    return { status: 401, body: { error: 'User not found or account deactivated' } };
+  }
+
+  // Check if subscription has expired (same treatment as failed payments).
+  // Shared with the scheduled refresh gate, which is defined as the exact
+  // complement of this set: a status blocked here but still refreshed only
+  // wastes provider calls, whereas one admitted here but not refreshed shows
+  // the user silently frozen figures. Keeping both off one list makes the
+  // second case unrepresentable.
+  if (blocksProductAccess(user.subscriptionStatus) && !options.allowLapsedSubscription) {
+    return { status: 401, body: { error: 'Subscription expired. Please renew to continue.' } };
+  }
+
+  // Every signup proves its address by code (or by an emailed calculator
+  // link) before the workspace opens. This is what makes that step required
+  // rather than a page a visitor can navigate past. Keyed on the pending
+  // flag, not on `emailVerified`: accounts from before the step was required
+  // never had to verify and are left as they were.
+  if (user.emailVerificationPending && !options.allowUnverifiedEmail) {
+    return {
+      status: 403,
+      body: { error: 'Verify your email address to continue.', code: EMAIL_NOT_VERIFIED_CODE },
+    };
+  }
+
+  return null;
+}
+
 async function authenticate(
   req: AuthenticatedRequest,
   res: Response,
@@ -105,42 +149,18 @@ async function authenticate(
 
     console.log('🔐 User found:', user ? 'yes' : 'no');
 
-    if (!user || !user.isActive) {
-      console.log('🔐 User not found or deactivated');
-      res.status(401).json({ error: 'User not found or account deactivated' });
-      return;
-    }
-
-    // Check if subscription has expired (same treatment as failed payments).
-    // Shared with the scheduled refresh gate, which is defined as the exact
-    // complement of this set: a status blocked here but still refreshed only
-    // wastes provider calls, whereas one admitted here but not refreshed shows
-    // the user silently frozen figures. Keeping both off one list makes the
-    // second case unrepresentable.
-    if (blocksProductAccess(user.subscriptionStatus) && !options.allowLapsedSubscription) {
-      console.log('🔐 User subscription expired - blocking access');
-      res.status(401).json({ error: 'Subscription expired. Please renew to continue.' });
-      return;
-    }
-
-    // Every signup proves its address by code (or by an emailed calculator
-    // link) before the workspace opens. This is what makes that step required
-    // rather than a page a visitor can navigate past. Keyed on the pending
-    // flag, not on `emailVerified`: accounts from before the step was required
-    // never had to verify and are left as they were.
-    if (user.emailVerificationPending && !options.allowUnverifiedEmail) {
-      res.status(403).json({
-        error: 'Verify your email address to continue.',
-        code: EMAIL_NOT_VERIFIED_CODE,
-      });
+    const refusal = accountRefusal(user, options);
+    if (refusal) {
+      console.log('🔐 Account refused:', refusal.body.error);
+      res.status(refusal.status).json(refusal.body);
       return;
     }
 
     // Attach user to request
     req.user = {
       id: payload.userId,
-      email: user.email,
-      tier: user.tier
+      email: user!.email,
+      tier: user!.tier
     };
 
     // Identify the user by id, not by logging the object — it carries their email.
