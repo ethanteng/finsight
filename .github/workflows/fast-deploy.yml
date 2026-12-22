@@ -58,7 +58,7 @@ jobs:
       marketing_only: ${{ steps.scope.outputs.marketing_only }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Full history so the guard below can diff against any push base.
           fetch-depth: 0
@@ -125,7 +125,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Deploy to Vercel
         uses: amondnet/vercel-action@v42
