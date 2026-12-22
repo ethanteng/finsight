@@ -7,7 +7,12 @@ module.exports = {
     '**/__tests__/integration/profile-encryption-security.test.ts',
     '**/__tests__/integration/snaptrade-security.test.ts'
   ],
+  testPathIgnorePatterns: [
+    '/node_modules/',
+    '<rootDir>/.claude/worktrees/', // other checkouts' stale copies of these suites
+  ],
   setupFilesAfterEnv: [
+    '<rootDir>/src/__tests__/setup/live-stripe-key-check.ts',
     '<rootDir>/src/__tests__/setup/test-database-ci.ts'
   ],
   setupFiles: ['<rootDir>/src/__tests__/setup/load-env.ts'],

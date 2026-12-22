@@ -100,7 +100,7 @@ function transactionDate(transaction: any): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-function isPendingTransaction(transaction: any): boolean {
+export function isPendingTransaction(transaction: any): boolean {
   return transaction?.pending === true || String(transaction?.pending || '').toLowerCase() === 'true';
 }
 

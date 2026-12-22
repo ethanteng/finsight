@@ -6,6 +6,7 @@ import PlaidLinkButton, { PlaidLinkButtonRef, resetPlaidLinkInitialization } fro
 import SnapTradeConnections from '../../components/SnapTradeConnections';
 import PlaidConnections from '../../components/PlaidConnections';
 import PublicDirectConnection from '../../components/PublicDirectConnection';
+import ApiKeys from '../../components/ApiKeys';
 import TransactionHistory from '../../components/TransactionHistory';
 import UserProfile from '../../components/UserProfile';
 import InvestmentPortfolio from '../../components/InvestmentPortfolio';
@@ -1749,6 +1750,8 @@ export default function ProfilePage() {
                 </p>
 
                 <div className="space-y-4">
+                  <ApiKeys />
+
                   <div className="border border-gray-600 rounded-lg p-4">
                     <h4 className="font-medium mb-2">Disconnect Your Accounts</h4>
                     <p className="text-gray-400 text-sm mb-3">

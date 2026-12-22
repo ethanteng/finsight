@@ -14,6 +14,7 @@ module.exports = {
   // files a second (and for plaid-security-integration, a third) time per
   // pipeline without testing anything the security job does not already cover.
   testPathIgnorePatterns: [
+    '<rootDir>/.claude/worktrees/', // other checkouts' stale copies of these suites
     'comprehensive-security.test.ts', // -> jest.security.config.js
     'complete-security-suite.test.ts', // -> jest.security.config.js
     'plaid-security-integration.test.ts', // -> jest.real-security.config.js
@@ -22,6 +23,7 @@ module.exports = {
     'snaptrade-security.test.ts' // -> jest.real-security.config.js
   ],
   setupFilesAfterEnv: [
+    '<rootDir>/src/__tests__/setup/live-stripe-key-check.ts',
     '<rootDir>/src/__tests__/integration/setup.ts',
     '<rootDir>/src/__tests__/setup/test-database-ci.ts' // Use CI-specific database setup
   ],

@@ -8,6 +8,7 @@ import { dataOrchestrator } from './data/orchestrator';
 import authRoutes from './auth/routes';
 import manualAccountsRoutes from './auth/manual-accounts-routes';
 import statedFiguresRoutes from './auth/stated-figures-routes';
+import apiKeyRoutes from './auth/api-key-routes';
 import accountsRoutes from './auth/accounts-routes';
 import transactionCategoriesRoutes from './auth/transaction-categories-routes';
 import financesRoutes from './auth/finances-routes';
@@ -64,6 +65,7 @@ import { getLatestFinancialSnapshot } from './services/financial-snapshot-persis
 import './snaptrade';
 import { setupSnapTradeRoutes } from './auth/snaptrade-routes';
 import { setupPublicApiRoutes } from './auth/public-api-routes';
+import readOnlyApiRoutes from './routes/v1';
 
 import { getPrismaClient } from './prisma-client';
 import { removePlaidItems, type PlaidItemRemovalSummary } from './services/plaid-item-removal';
@@ -302,6 +304,10 @@ app.get('/health/cron', async (req: Request, res: Response) => {
 
 
 
+// The read-only API other apps use, reached with an API key and never a session.
+// Mounted before optionalAuth, which would try to read the key as a session token.
+app.use('/api/v1', readOnlyApiRoutes);
+
 // Apply optional auth middleware to all routes AFTER health endpoints
 app.use(optionalAuth);
 
@@ -344,6 +350,9 @@ app.use('/api/manual-accounts', manualAccountsRoutes);
 
 // Your numbers: the retirement plan a user saved for Ask Linc to work from
 app.use('/api/stated-figures', statedFiguresRoutes);
+
+// The profile page's API keys. The keys themselves open only /api/v1.
+app.use('/api/api-keys', apiKeyRoutes);
 
 // Setup Accounts routes (for Plaid and SnapTrade accounts)
 app.use('/api/accounts', accountsRoutes);

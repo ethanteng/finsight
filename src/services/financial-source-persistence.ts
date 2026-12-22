@@ -13,6 +13,13 @@ type PersistedBalance = {
   iso_currency_code: string;
 };
 
+/**
+ * When `sourceAmount` began to be stored. The migration that added it filled
+ * older rows from `amount`, whose sign had already been adjusted, so on a row
+ * no sync has touched since, it is not the provider's own sign.
+ */
+const SOURCE_AMOUNT_STORED_SINCE = new Date('2026-08-14T08:13:51.000Z');
+
 export async function loadPersistedPlaidData(
     userId: string,
     options: { includeTransactions: boolean; includeInvestments: boolean; includeLiabilities?: boolean }
@@ -265,6 +272,7 @@ export async function loadPersistedPlaidData(
               account_id: plaidAccountId,
               amount: dbTx.amount,
               source_amount: dbTx.sourceAmount ?? dbTx.amount,
+              ...((dbTx.lastSynced ?? dbTx.createdAt) < SOURCE_AMOUNT_STORED_SINCE && { source_sign_unknown: true }),
               cash_flow_amount: dbTx.cashFlowAmount ?? undefined,
               date: dbTx.date.toISOString().split('T')[0],
               name: dbTx.name,
