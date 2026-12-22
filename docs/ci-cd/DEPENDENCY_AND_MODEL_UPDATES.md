@@ -13,6 +13,12 @@ Each directory gets one pull request a week for all minor and patch updates. Maj
 
 GitHub Actions secrets are not available to Dependabot pull requests. The integration and security suites stop when `OPENAI_API_KEY` is empty, so a **Dependabot** secret of that name has to exist for CI to pass. A placeholder is enough for that check; it does not need to be a real key.
 
+## Node.js
+
+`.node-version` in the repository root names the Node.js major version for the backend, the nightly refresh job and every GitHub Actions workflow. Render resolves it to the newest release of that major on each build, so a deploy picks up security patches. A quiet month without deploys does not. A `NODE_VERSION` variable set in Render would override the file.
+
+Dependabot does not watch this file. Node 22 is supported until 2027-04-30; move to a newer major before then.
+
 ## AI models
 
 `scripts/check-model-retirements.ts` checks every `shippedDefault` in two ways:
