@@ -1,8 +1,8 @@
 import OpenAI from 'openai';
 import * as Sentry from '@sentry/node';
-import { ASK_LINC_RESPONSE_JSON_SCHEMA } from './structured-response';
 import { getActiveModel } from './model-config';
 import { createChatCompletion, openAIGenerationParams } from './openai-generation-params';
+import { OPENAI_STRICT_RESPONSE_JSON_SCHEMA, restoreKeyNumberMap } from './openai-strict-response';
 
 let client: OpenAI | null = null;
 
@@ -33,7 +33,7 @@ export async function askOpenAIWithPreparedPrompt(
       json_schema: {
         name: 'ask_linc_response',
         strict: true,
-        schema: ASK_LINC_RESPONSE_JSON_SCHEMA,
+        schema: OPENAI_STRICT_RESPONSE_JSON_SCHEMA,
       },
     },
     messages: [
@@ -51,5 +51,5 @@ export async function askOpenAIWithPreparedPrompt(
   }
   options.onFinishReason?.(response.choices[0]?.finish_reason ?? null);
 
-  return response.choices[0]?.message?.content || '';
+  return restoreKeyNumberMap(response.choices[0]?.message?.content || '');
 }
