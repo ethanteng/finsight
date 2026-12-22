@@ -6,6 +6,7 @@ The root [README](../README.md) and [CLAUDE.md](../CLAUDE.md) describe the appli
 
 - [Development workflow](DEVELOPMENT_WORKFLOW.md)
 - [Testing](TESTING.md)
+- [Dependency and AI model updates](ci-cd/DEPENDENCY_AND_MODEL_UPDATES.md)
 - [Financial truth contract](FINANCIAL_TRUTH_CONTRACT.md)
 - [Deterministic LLM calculations](DETERMINISTIC_LLM_CALCULATIONS.md)
 - [User guide](USER_GUIDE.md)

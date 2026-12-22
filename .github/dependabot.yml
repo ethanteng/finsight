@@ -1,0 +1,103 @@
+# Weekly dependency update PRs. See docs/ci-cd/DEPENDENCY_AND_MODEL_UPDATES.md.
+#
+# Nothing here merges on its own, and nothing should: merging to main runs the
+# production migration and deploys both apps.
+#
+# Per ecosystem and directory, minor and patch updates arrive as one PR. Major
+# updates stay out of it and get a PR each, except for packages that only work
+# at matching majors, which would otherwise arrive as PRs that cannot pass CI.
+#
+# The cooldown skips releases less than a week old, when a bad or compromised
+# one is most likely to be noticed. It never delays a security update.
+#
+# Security updates are switched on in the repository settings, not here; the
+# `security-*` groups only decide how they are batched once they are on.
+version: 2
+updates:
+  # Backend. The frontend has its own lockfile, so it gets its own entry.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/New_York
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      backend-minor-and-patch:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+      backend-security-minor-and-patch:
+        applies-to: security-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+      # The CLI generates a client for its own version.
+      prisma-major:
+        applies-to: version-updates
+        patterns: ['prisma', '@prisma/*']
+        update-types: [major]
+      jest-major:
+        applies-to: version-updates
+        patterns: ['jest', 'ts-jest', '@jest/*', '@types/jest']
+        update-types: [major]
+      typescript-eslint-major:
+        applies-to: version-updates
+        patterns: ['@typescript-eslint/*']
+        update-types: [major]
+    ignore:
+      # Express 5.3 logs the whole error object, which for a malformed request
+      # includes its raw body. Remove once the app has its own error handler.
+      # This holds back version updates only; a security update still arrives.
+      - dependency-name: express
+        update-types: ['version-update:semver-minor']
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/New_York
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      frontend-minor-and-patch:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+      frontend-security-minor-and-patch:
+        applies-to: security-updates
+        patterns: ['*']
+        update-types: [minor, patch]
+      react-major:
+        applies-to: version-updates
+        patterns: ['react', 'react-dom', '@types/react', '@types/react-dom']
+        update-types: [major]
+      next-major:
+        applies-to: version-updates
+        patterns: ['next', 'eslint-config-next']
+        update-types: [major]
+      jest-major:
+        applies-to: version-updates
+        patterns: ['jest', 'jest-environment-jsdom', '@types/jest']
+        update-types: [major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: America/New_York
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      actions-minor-and-patch:
+        applies-to: version-updates
+        patterns: ['*']
+        update-types: [minor, patch]
