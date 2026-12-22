@@ -46,7 +46,10 @@ export interface AskLincResponse {
   save_offer?: SaveOffer;
 }
 
-/** Provider-agnostic contract used in prompts and by providers that support JSON Schema. */
+/**
+ * Provider-agnostic response contract. OpenAI's strict mode rejects the
+ * `key_numbers` map, so its call sends the form in `openai-strict-response.ts`.
+ */
 export const ASK_LINC_RESPONSE_JSON_SCHEMA = {
   type: 'object',
   additionalProperties: false,

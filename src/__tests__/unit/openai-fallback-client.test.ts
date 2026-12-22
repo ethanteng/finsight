@@ -40,4 +40,41 @@ describe('askOpenAIWithPreparedPrompt', () => {
       ],
     }));
   });
+
+  it('sends the strict-compatible schema and hands back key numbers as the map', async () => {
+    process.env.OPENAI_API_KEY = 'test-key';
+    // The client is cached per module, so this case needs a module of its own.
+    let ask!: typeof askOpenAIWithPreparedPrompt;
+    const create = jest.fn().mockResolvedValue({
+      choices: [{
+        finish_reason: 'stop',
+        message: {
+          content: JSON.stringify({
+            summary: 'ok',
+            key_numbers: [{ name: 'total_cash', value: 24000, unit: 'usd', provenance: 'cash_total' }],
+            insights: [],
+            suggested_actions: [],
+          }),
+        },
+      }],
+    });
+    jest.isolateModules(() => {
+      const isolated = jest.requireMock('openai').default as jest.Mock;
+      isolated.mockImplementationOnce(() => ({ chat: { completions: { create } } }));
+      ask = jest.requireActual('../../openai/openai-fallback-client').askOpenAIWithPreparedPrompt;
+    });
+    const onFinishReason = jest.fn();
+
+    const raw = await ask('system prompt', 'user message', { onFinishReason });
+
+    const { json_schema } = create.mock.calls[0][0].response_format;
+    expect(json_schema.strict).toBe(true);
+    expect(json_schema.schema.properties.key_numbers.type).toBe('array');
+    // Strict mode rejects a map, which is an `additionalProperties` that is a schema.
+    expect(JSON.stringify(json_schema.schema)).not.toMatch(/"additionalProperties":(?!false)/);
+    expect(JSON.parse(raw).key_numbers).toEqual({
+      total_cash: { value: 24000, unit: 'usd', provenance: 'cash_total' },
+    });
+    expect(onFinishReason).toHaveBeenCalledWith('stop');
+  });
 });

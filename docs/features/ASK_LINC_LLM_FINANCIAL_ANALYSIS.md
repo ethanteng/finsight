@@ -46,7 +46,7 @@ flowchart LR
 3. **Validate the plan** → application code rejects unknown IDs, adds pack dependencies, and loads the canonical projection; aggregate truth is always present
 4. **Let the primary model audit its inputs** → Claude must call the constrained `request_data_packs` tool and may only add allowlisted packs before answering
 5. **Build canonical facts and a compact context pack** → application code calculates cash flow, savings rate, and requested transaction aggregates; unrelated sections are omitted
-6. **LLM analysis** → Claude returns one structured JSON object; if Claude is unavailable, OpenAI receives the exact already-built prompt without gathering context again
+6. **LLM analysis** → Claude returns one structured JSON object; if Claude is unavailable, OpenAI receives the exact already-built prompt without gathering context again. OpenAI's strict mode rejects the `key_numbers` map, so that call asks for a named list and converts it back before parsing (`src/openai/openai-strict-response.ts`)
 7. **Ground deterministically** → every key number must copy a canonical fact's value, unit, and provenance; every money or percentage in prose must match a fact
 8. **Validate selectively** → Gemini is reserved for projections, retirement, comparisons, recommendations, and other complex calculations
 9. **Recover and retry when needed** → an unsupported value first triggers an exhaustive all-pack read; unresolved validation issues are fed back to the active provider, and a still-ungrounded answer is salvaged or replaced safely
