@@ -281,7 +281,7 @@ jobs:
           STRIPE_PRICE_PREMIUM: price_premium_test
 
       - name: Upload unit test coverage to Codecov
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@v7
         # Coverage reporting must not gate a merge. CODECOV_TOKEN is unset, so
         # this uploads tokenless, and codecov.io drops those connections often
         # enough that green tests were failing the job on `read ECONNRESET`.
@@ -440,7 +440,7 @@ jobs:
           POSTGRES_DB: test_db
 
       - name: Upload integration test coverage to Codecov
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@v7
         # Coverage reporting must not gate a merge. CODECOV_TOKEN is unset, so
         # this uploads tokenless, and codecov.io drops those connections often
         # enough that green tests were failing the job on `read ECONNRESET`.
