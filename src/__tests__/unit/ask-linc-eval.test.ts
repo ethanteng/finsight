@@ -7,10 +7,10 @@ describe('Ask Linc evaluation set', () => {
     expect(summary.score).toBe(1);
     expect(summary.results.filter(result => !result.passed)).toEqual([]);
   // Every case runs the real pipeline, and the calculator cases the real
-  // historical engine -- several full simulations each -- so the set takes
-  // longer than Jest's default allows. Alone it takes about 100 seconds; in
-  // CI's full parallel run with coverage it has taken 189-242, which had
-  // outgrown a 240-second limit. Double that leaves room for the engine to
-  // grow before this is a coin flip again.
-  }, 480_000);
+  // historical engine -- several full simulations each -- so the set needs more
+  // than Jest's default. Alone it takes about 10 seconds, and CI's full parallel
+  // run has taken up to five times as long as a run alone. If this times out,
+  // check `sandboxInjectedGlobals` in jest.config.js before raising it: without
+  // that setting the set takes ten times as long.
+  }, 120_000);
 });
