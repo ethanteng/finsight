@@ -35,6 +35,8 @@ import { requireAuth } from '../../auth/middleware';
 import { generateToken } from '../../auth/utils';
 import v1Routes from '../../routes/v1';
 import { hashApiKey } from '../../services/api-keys';
+import { buildAccountDisplayBalances } from '../../services/finances-overview-service';
+import { buildTransactionSummary } from '../../services/transaction-summary-service';
 
 const app = express();
 app.use('/api/v1', v1Routes);
@@ -64,7 +66,7 @@ beforeEach(() => {
   snapshot = {
     computedAt: new Date('2026-12-20T18:00:00.000Z'),
     asOf: new Date('2026-12-20T12:00:00.000Z'),
-    status: 'complete',
+    status: 'current',
     reportingCurrency: 'USD',
     financialOverview: { netWorth: 20500, totalCash: 1000, totalInvestments: 20000, totalDebt: 500, homeValue: null },
     investmentPortfolio: {},
@@ -153,8 +155,26 @@ describe('GET /api/v1/summary', () => {
     expect(JSON.stringify(response.body)).not.toContain('1234');
   });
 
+  it('labels connected investments with the valuation currency and manual balances with their native currency', async () => {
+    snapshot.accounts = [
+      { account_id: 'broker', name: 'Brokerage', type: 'investment', source: 'snaptrade', balance: { current: 12000, iso_currency_code: 'CAD' } },
+      { account_id: 'manual-1', name: 'Entered investment', type: 'investment', source: 'manual', balance: { current: 500, iso_currency_code: 'CAD' } },
+      { account_id: 'foreign-cash', type: 'depository', subtype: 'checking', balance: { current: 80, iso_currency_code: 'EUR' } },
+    ];
+    snapshot.meta = { accountDisplayBalances: buildAccountDisplayBalances(snapshot.accounts, [
+      { account_id: 'broker', institution_value: 9000, iso_currency_code: 'USD' },
+    ], 'USD') };
+    const response = await get('/api/v1/summary');
+    expect(response.status).toBe(200);
+    expect(response.body.accounts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'broker', balance: 9000, currency: 'USD' }),
+      expect.objectContaining({ id: 'manual-1', balance: 500, currency: 'CAD' }),
+      expect.objectContaining({ id: 'foreign-cash', balance: 80, currency: 'EUR' }),
+    ]));
+  });
+
   describe('a zero nothing reports to', () => {
-    const only = (accounts: any[], overview: Record<string, number>) => {
+    const only = (accounts: any[], overview: Record<string, number | null>) => {
       snapshot.accounts = accounts;
       snapshot.meta = { accountDisplayBalances: Object.fromEntries(accounts.map(account => [account.account_id, account.balance.current])) };
       snapshot.financialOverview = { netWorth: 0, totalCash: 0, totalInvestments: 0, totalDebt: 0, homeValue: null, ...overview };
@@ -195,6 +215,14 @@ describe('GET /api/v1/summary', () => {
     it('leaves no net worth to state when nothing is linked', async () => {
       only([], {});
       expect((await get('/api/v1/summary')).body).toMatchObject({ netWorth: null, cash: null, investments: null, debt: null });
+    });
+
+    it.each([300000, 0])('keeps a known home value of %s in net worth even without accounts', async homeValue => {
+      only([], { homeValue, netWorth: homeValue });
+      expect((await get('/api/v1/summary')).body).toMatchObject({
+        homeValue, netWorth: homeValue, cash: null, investments: null, debt: null,
+        netWorthLeavesOut: ['cash', 'investments', 'debt'],
+      });
     });
   });
 
@@ -268,6 +296,15 @@ describe('GET /api/v1/history', () => {
     expect(older).toMatchObject({ status: null, cash: 1, investments: null, debt: null });
   });
 
+  it('keeps net worth on a day with a known home value and no account balances', async () => {
+    prisma.financialSummaryHistory.findMany.mockResolvedValue([
+      row('2026-12-02', 300000, { homeValue: 300000, totalCash: 0, totalInvestments: 0, totalDebt: 0, accountValues: null }),
+    ]);
+    expect(await points()).toEqual([expect.objectContaining({
+      homeValue: 300000, netWorth: 300000, netWorthLeavesOut: ['cash', 'investments', 'debt'],
+    })]);
+  });
+
   it.each(['from=yesterday', 'to=2026-02-30', 'from=2026-12-02&to=2026-12-01', 'from=2026-01-01&from=2026-01-02'])(
     'rejects %s', async query => {
       expect((await get(`/api/v1/history?${query}`)).status).toBe(400);
@@ -289,28 +326,75 @@ describe('GET /api/v1/transactions', () => {
       // SnapTrade signs by the effect on cash, the opposite of Plaid.
       { transaction_id: 'deposit', account_id: 'snaptrade-b1', source: 'snaptrade', type: 'CONTRIBUTION', date: '2026-12-14', name: 'Contribution', amount: 250 },
       { transaction_id: 'trade', account_id: 'snaptrade-b1', source: 'snaptrade', type: 'BUY', date: '2026-12-13', name: 'Bought VTI', amount: -200 },
+      { transaction_id: 'store-credit', account_id: 'card-1', date: '2026-12-12', name: 'Refund', amount: 20, source_amount: -20, ...pfc('GENERAL_MERCHANDISE', 'GENERAL_MERCHANDISE_OTHER') },
+      { transaction_id: 'reversed-pay', account_id: 'chk-1', date: '2026-12-11', name: 'Reversed payroll', amount: 100, source_amount: 100, ...pfc('INCOME', 'INCOME_WAGES') },
     ];
     const response = await get('/api/v1/transactions');
     expect(response.body.transactions.map((row: any) => [row.id, row.amount])).toEqual([
       ['card-buy', -40], ['bank-buy', -60], ['pay', 900], ['pay-out', -100], ['pay-in', 100], ['deposit', 250], ['trade', -200],
+      ['store-credit', 20], ['reversed-pay', -100],
     ]);
   });
 
   it('returns the newest first, up to the limit, and says when there are more', async () => {
-    snapshot.transactions = ['2026-12-01', '2026-12-03', '2026-12-02'].map(date => ({
+    const input = ['2026-12-01', '2026-12-03', '2026-12-02', '2026-12-04'].map(date => ({
       transaction_id: `t-${date}`, account_id: 'chk-1', date, name: 'Grocer', amount: -5, source_amount: 5,
-      pending: date === '2026-12-03', iso_currency_code: 'USD', ...pfc('FOOD_AND_DRINK', 'FOOD_AND_DRINK_GROCERIES'),
+      pending: date === '2026-12-04', iso_currency_code: 'USD', ...pfc('FOOD_AND_DRINK', 'FOOD_AND_DRINK_GROCERIES'),
     }));
+    const { windowedTransactions, transactionsSummary } = buildTransactionSummary(input, new Date('2026-01-01'), snapshot.computedAt);
+    snapshot.transactions = windowedTransactions;
+    snapshot.transactionsSummary = transactionsSummary;
     const response = await get('/api/v1/transactions?limit=2');
     expect(response.body.hasMore).toBe(true);
+    expect(response.body.coverageStartDate).toBe('2026-12-01');
     expect(response.body.transactions.map((row: any) => row.date)).toEqual(['2026-12-03', '2026-12-02']);
     expect(response.body.transactions[0]).toEqual({
       id: 't-2026-12-03', date: '2026-12-03', description: 'Grocer', merchant: null, amount: -5, currency: 'USD',
-      type: 'expense', category: 'Groceries', pending: true, accountId: 'chk-1', accountName: 'Everyday checking',
+      type: 'expense', category: 'Groceries', pending: false, accountId: 'chk-1', accountName: 'Everyday checking',
     });
 
     const ranged = await get('/api/v1/transactions?from=2026-12-02&to=2026-12-02');
     expect(ranged.body).toMatchObject({ hasMore: false, transactions: [{ id: 't-2026-12-02' }] });
+  });
+
+  it('excludes pending rows even from an older snapshot', async () => {
+    snapshot.transactions = [true, 'true'].map((pending, index) => ({
+      transaction_id: `pending-${index}`, account_id: 'chk-1', date: '2026-12-19', pending,
+    }));
+    expect((await get('/api/v1/transactions')).body).toMatchObject({ transactions: [], hasMore: false });
+  });
+
+  it('reports incomplete source coverage and the actual observation time independently of pagination', async () => {
+    snapshot.status = 'partial';
+    snapshot.transactionsSummary = { coverageStartDate: '2026-12-01' };
+    const response = await get('/api/v1/transactions?from=2026-10-01&to=2026-10-31');
+    expect(response.body).toMatchObject({
+      status: 'partial', oldestSourceAsOf: '2026-12-20T12:00:00.000Z',
+      computedAt: '2026-12-20T18:00:00.000Z', coverageStartDate: '2026-12-01',
+      transactions: [], hasMore: false,
+      warnings: expect.arrayContaining([
+        expect.objectContaining({ code: 'partial' }), expect.objectContaining({ code: 'before-coverage' }),
+      ]),
+    });
+  });
+
+  it('does not substitute fetch time or an invented history date when coverage is unknown', async () => {
+    snapshot.status = 'unavailable';
+    snapshot.asOf = null;
+    snapshot.transactionsSummary = { coverageStartDate: null };
+    const response = await get('/api/v1/transactions?to=2026-12-31');
+    expect(response.body).toMatchObject({
+      status: 'unavailable', oldestSourceAsOf: null, coverageStartDate: null,
+      warnings: expect.arrayContaining([
+        expect.objectContaining({ code: 'unavailable' }), expect.objectContaining({ code: 'coverage-unknown' }),
+        expect.objectContaining({ code: 'after-snapshot' }),
+      ]),
+    });
+  });
+
+  it('returns a missing amount as unknown even when the row is classified', async () => {
+    snapshot.transactions = [{ transaction_id: 'missing', account_id: 'chk-1', date: '2026-12-01', amount: null, ...pfc('FOOD_AND_DRINK', 'FOOD_AND_DRINK_GROCERIES') }];
+    expect((await get('/api/v1/transactions')).body.transactions[0].amount).toBeNull();
   });
 
   it('reports what it could not classify as unknown, and still signs it', async () => {

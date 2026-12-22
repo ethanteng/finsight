@@ -20,6 +20,7 @@ import { getFinancialSnapshotForAnalysis } from './financial-snapshot-persistenc
 import { loadFinancesOverview } from './finances-overview-loader';
 import { accountId, type FinancesAccount } from './finances-overview-service';
 import { loadLiveAccountNames } from './live-account-names';
+import { isPendingTransaction } from './transaction-summary-service';
 
 /** How far back history goes when the caller names no start. */
 const DEFAULT_HISTORY_DAYS = 365;
@@ -61,13 +62,14 @@ function kindsWithValue(accounts: readonly FinancesAccount[], values: unknown): 
  * be read, it is an empty connection. A total that is not zero came from
  * somewhere and stands. Ask Linc's own answers draw the same line
  * (`linkedOverview`). Net worth is stated from the kinds that are known and
- * says which it leaves out; with none known there is no net worth to state.
+ * says which it leaves out; with neither a known balance nor a home value
+ * there is no net worth to state.
  */
-function knownTotals(totals: Record<BalanceKind | 'netWorth', number>, known: ReadonlySet<BalanceKind>) {
+function knownTotals(totals: Record<BalanceKind | 'netWorth', number> & { homeValue: number | null }, known: ReadonlySet<BalanceKind>) {
   const total = (kind: BalanceKind) => (totals[kind] !== 0 || known.has(kind) ? totals[kind] : null);
   const netWorthLeavesOut = BALANCE_KINDS.filter(kind => total(kind) === null);
   return {
-    netWorth: netWorthLeavesOut.length === BALANCE_KINDS.length ? null : totals.netWorth,
+    netWorth: netWorthLeavesOut.length === BALANCE_KINDS.length && totals.homeValue === null ? null : totals.netWorth,
     netWorthLeavesOut,
     cash: total('cash'),
     investments: total('investments'),
@@ -90,7 +92,7 @@ export async function getApiSummary(userId: string) {
   ));
 
   const accounts = (['cash', 'investments', 'debt', 'other'] as const).flatMap(group =>
-    accountGroups[group].accounts.map((account: any) => ({
+    accountGroups[group].accounts.map(account => ({
       id: accountId(account),
       name: text(account.name),
       institution: text(account.institution),
@@ -98,7 +100,13 @@ export async function getApiSummary(userId: string) {
       type: text(account.subtype) ?? text(account.type),
       // Debt is a positive amount owed. Null is unknown, not zero.
       balance: account.displayBalance ?? null,
-      currency: text(account.balance?.iso_currency_code) ?? revision.reportingCurrency,
+      // Connected investments are valued in the reporting currency; other
+      // accounts carry the currency of their own reported balance.
+      currency: group === 'investments' && account.source !== 'manual'
+        ? revision.reportingCurrency
+        : typeof account.balance === 'object' && account.balance !== null
+          ? text(account.balance.iso_currency_code)?.toUpperCase() ?? null
+          : null,
       asOf: account.dataAsOf ?? null,
       isStale: account.isDataStale === true,
     }))
@@ -116,6 +124,7 @@ export async function getApiSummary(userId: string) {
       cash: financialOverview.totalCash,
       investments: financialOverview.totalInvestments,
       debt: financialOverview.totalDebt,
+      homeValue: financialOverview.homeValue,
     }, known),
     homeValue: financialOverview.homeValue,
     accounts,
@@ -171,6 +180,7 @@ export async function getApiHistory(userId: string, range: DateRange, now = new 
         cash: row.totalCash,
         investments: row.totalInvestments,
         debt: row.totalDebt,
+        homeValue: row.homeValue,
       }, kindsWithValue(accounts, row.accountValues)),
       homeValue: row.homeValue,
       warnings: Object.entries(HISTORY_WARNINGS)
@@ -180,21 +190,16 @@ export async function getApiHistory(userId: string, range: DateRange, now = new 
   };
 }
 
-const MOVES_BY_PROVIDER_SIGN = new Set(['transfer_in', 'transfer_out', 'deposit', 'withdrawal', 'adjustment']);
-
 /**
  * The amount with one meaning everywhere: positive came into the account,
  * negative left it.
  *
- * The stored `amount` cannot be passed on: a card account holds purchases as
- * positive and a bank account as negative. Income, spending and trades take
- * their direction from their type, as the cash-flow page does. A transfer does
- * not, because a card payment is typed `transfer_out` on both of its legs, so
- * it is read from the provider's own sign: Plaid counts money leaving the
- * account as positive, SnapTrade counts money arriving.
+ * Use the preserved provider amount: a category can disagree with the actual
+ * direction (for example, a merchandise refund or both legs of a card payment).
+ * Plaid counts money leaving the account as positive, SnapTrade counts money
+ * arriving. Older snapshots may only have the stored amount.
  */
-function signedAmount(transaction: any, canonical: ReturnType<typeof toCanonicalTransaction>): number | null {
-  if (canonical && !MOVES_BY_PROVIDER_SIGN.has(canonical.type)) return canonical.cashFlowAmount;
+function signedAmount(transaction: any): number | null {
   const raw = transaction?.source_amount ?? transaction?.sourceAmount ?? transaction?.amount;
   const amount = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
   if (typeof amount !== 'number' || !Number.isFinite(amount)) return null;
@@ -203,7 +208,7 @@ function signedAmount(transaction: any, canonical: ReturnType<typeof toCanonical
   return (positiveIsMoneyIn ? amount : -amount) || 0;
 }
 
-/** The newest transactions first, pending ones included and marked. Null before the first snapshot. */
+/** The newest posted transactions first. Null before the first snapshot. */
 export async function getApiTransactions(userId: string, options: DateRange & { limit: number }) {
   const [snapshot, accountNames] = await Promise.all([
     getFinancialSnapshotForAnalysis(userId, { includeAccounts: true, includeTransactions: true }),
@@ -220,6 +225,7 @@ export async function getApiTransactions(userId: string, options: DateRange & { 
   const seen = new Set<string>();
   const transactions = [];
   for (const transaction of Array.isArray(snapshot.transactions) ? snapshot.transactions as any[] : []) {
+    if (isPendingTransaction(transaction)) continue;
     const id = text(transaction?.transaction_id) ?? text(transaction?.investment_transaction_id) ?? text(transaction?.id);
     const date = calendarDateFrom(transaction?.date ?? transaction?.authorized_date ?? transaction?.posted_date);
     if (!id || !date || seen.has(id)) continue;
@@ -232,21 +238,48 @@ export async function getApiTransactions(userId: string, options: DateRange & { 
       date,
       description: text(transaction?.name),
       merchant: text(transaction?.merchant_name),
-      amount: signedAmount(transaction, canonical),
+      amount: signedAmount(transaction),
       currency: (text(transaction?.iso_currency_code) ?? text(transaction?.currency) ?? 'USD').toUpperCase(),
       // Null means Ask Linc could not classify it, and left it out of its totals.
       type: canonical?.type ?? null,
       category: canonical?.category ?? null,
-      pending: transaction?.pending === true,
+      pending: false,
       accountId: transactionAccountId,
       accountName: transactionAccountId ? names.get(transactionAccountId) ?? null : null,
     });
   }
   transactions.sort((left, right) => right.date.localeCompare(left.date) || left.id.localeCompare(right.id));
 
+  const status = snapshot.status === 'current' || snapshot.status === 'stale'
+    || snapshot.status === 'partial' || snapshot.status === 'unavailable' ? snapshot.status : null;
+  const summary = snapshot.transactionsSummary;
+  const coverageStartDate = summary && typeof summary === 'object' && !Array.isArray(summary)
+    ? calendarDateFrom(summary.coverageStartDate) : null;
+  const warnings: Array<{ code: string; message: string }> = [];
+  if (status === 'partial' || status === 'unavailable') {
+    warnings.push({ code: status, message: 'Some or all connected-source data was unavailable when this snapshot was created. Transactions may be missing.' });
+  } else if (status === 'stale') {
+    warnings.push({ code: status, message: 'Some connected-source observations are stale. Recent transactions may be missing.' });
+  } else if (status === null) {
+    warnings.push({ code: 'status-unknown', message: 'Source availability was not recorded for this snapshot.' });
+  }
+  if (!coverageStartDate) {
+    warnings.push({ code: 'coverage-unknown', message: 'The start of connected transaction history is unknown.' });
+  } else if (options.from && options.from < coverageStartDate) {
+    warnings.push({ code: 'before-coverage', message: 'The requested range starts before the established transaction history. Activity before that date is not fully covered.' });
+  }
+  const computedAt = new Date(snapshot.computedAt).toISOString();
+  if (options.to && options.to > computedAt.slice(0, 10)) {
+    warnings.push({ code: 'after-snapshot', message: 'The requested range extends beyond the stored snapshot.' });
+  }
+
   return {
-    computedAt: new Date(snapshot.computedAt).toISOString(),
+    computedAt,
+    status,
+    oldestSourceAsOf: snapshot.asOf?.toISOString() ?? null,
+    coverageStartDate,
     transactions: transactions.slice(0, options.limit),
     hasMore: transactions.length > options.limit,
+    warnings,
   };
 }

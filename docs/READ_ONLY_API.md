@@ -86,11 +86,14 @@ kind of account nobody has linked; here it is `null`.
 ```
 
 - `investments` is the portfolio value.
+- Connected investment account balances are in the summary's reporting currency. Other balances carry
+  their own currency, or `null` if it is unknown.
 - `debt`, and the balance of an account in the `debt` group, are positive amounts owed.
 - `null` means unknown, never zero. `cash`, `investments` and `debt` are `null` when no account of
   that kind is linked or entered, or none of them has a readable balance. `0` means an account says zero.
 - `netWorthLeavesOut` lists which of `cash`, `investments` and `debt` are unknown, so `netWorth` does
-  not include them. `netWorth` is `null` when all three are.
+  not include them. A known `homeValue` also contributes to `netWorth`, including when all three account
+  balance kinds are unknown. `netWorth` is `null` when there are no known balances or home value.
 - `status` is `current`, `stale`, `partial` or `unavailable`, for the snapshot as a whole.
 - `asOf` is when a source last reported something new; `oldestSourceAsOf` is how old the oldest one is.
   Each account has its own `asOf`. Balances the user entered have no source time and count in neither.
@@ -133,6 +136,9 @@ Newest first, across bank, card and investment accounts. `limit` is 1 to 500, de
 ```json
 {
   "computedAt": "2026-12-20T18:00:00.000Z",
+  "status": "current",
+  "oldestSourceAsOf": "2026-12-19T21:00:00.000Z",
+  "coverageStartDate": "2026-01-15",
   "transactions": [
     {
       "id": "...", "date": "2026-12-19", "description": "Grocer", "merchant": null,
@@ -140,14 +146,24 @@ Newest first, across bank, card and investment accounts. `limit` is 1 to 500, de
       "pending": false, "accountId": "...", "accountName": "Everyday checking"
     }
   ],
-  "hasMore": true
+  "hasMore": true,
+  "warnings": []
 }
 ```
 
 - `amount` is positive when money came into the account and negative when it left, on every kind of account.
+- The amount follows the stored provider sign independently of the transaction type. Legacy migrated
+  amounts may retain an older normalization.
 - To total spending, use `type`, not the sign: a transfer or a card payment moves money without being spending. The types are in [the financial truth contract](FINANCIAL_TRUTH_CONTRACT.md#2-transaction-semantics). `null` could not be classified.
-- Pending transactions are included and marked. One is usually replaced by a posted transaction with a different `id`.
-- Only transactions still in the stored snapshot's window are available.
+- The stored snapshot contains posted transactions only. `pending` is always `false`.
+- `status` and `oldestSourceAsOf` describe the snapshot's source observations, as in the summary.
+  A legacy snapshot may have `null` status.
+- `coverageStartDate` is the earliest established history date for cash-flow coverage, or `null` when
+  coverage is unknown. Individual accounts may have shorter histories. Only transactions in the stored
+  snapshot's window (ending at `computedAt`) are available.
+- `warnings` describes unknown coverage, stale or unavailable sources, and requests extending outside
+  the known window. `hasMore` describes the requested limit only. Activity outside coverage and
+  activity from missing sources remain unknown even when the list is empty.
 
 ## Changing it
 
