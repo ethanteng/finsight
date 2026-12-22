@@ -57,7 +57,8 @@ export default function ApiKeys() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [writing, setWriting] = useState<'create' | 'revoke' | null>(null);
+  const saving = writing !== null;
   const [formError, setFormError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ id: string; key: string } | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
@@ -106,7 +107,7 @@ export default function ApiKeys() {
       return;
     }
     writePending.current = true;
-    setSaving(true);
+    setWriting('create');
     setFormError(null);
     try {
       const { ok, body } = await request('', { method: 'POST', body: JSON.stringify({ name: name.trim() }) });
@@ -124,7 +125,7 @@ export default function ApiKeys() {
       setFormError('Could not confirm creation. Check the list and revoke the new key if it was created.');
     } finally {
       writePending.current = false;
-      setSaving(false);
+      setWriting(null);
     }
   };
 
@@ -140,16 +141,18 @@ export default function ApiKeys() {
 
   const revoke = async (key: ApiKey) => {
     if (writePending.current || loading || loadFailed) return;
+    // Nothing is disabled until the answer: the dialog hands focus back to the
+    // button that opened it, and a disabled button cannot take it.
+    const confirmed = await showConfirm({
+      title: `Revoke ${key.name}?`,
+      message: 'The app using this key loses access right away. This can’t be undone, but you can create a new key at any time.',
+      confirmLabel: 'Revoke Key',
+      cancelLabel: 'Keep Key',
+    });
+    if (!confirmed || writePending.current) return;
     writePending.current = true;
-    setSaving(true);
+    setWriting('revoke');
     try {
-      const confirmed = await showConfirm({
-        title: `Revoke ${key.name}?`,
-        message: 'The app using this key loses access right away. This can’t be undone, but you can create a new key at any time.',
-        confirmLabel: 'Revoke Key',
-        cancelLabel: 'Keep Key',
-      });
-      if (!confirmed) return;
       const { ok, body } = await request(`/${encodeURIComponent(key.id)}`, { method: 'DELETE' });
       if (!ok || body.success !== true) {
         const loaded = await load();
@@ -167,7 +170,7 @@ export default function ApiKeys() {
       }
     } finally {
       writePending.current = false;
-      setSaving(false);
+      setWriting(null);
     }
   };
 
@@ -270,7 +273,7 @@ export default function ApiKeys() {
               aria-describedby={formError ? 'api-key-name-error' : undefined}
               className="min-w-0 flex-[1_1_14rem] rounded border px-3 py-2 text-sm"
             />
-            <button type="submit" disabled={saving || loading || loadFailed} className={PRIMARY}>{saving ? 'Creating...' : 'Create Key'}</button>
+            <button type="submit" disabled={saving || loading || loadFailed} className={PRIMARY}>{writing === 'create' ? 'Creating...' : 'Create Key'}</button>
             <button type="button" onClick={closeForm} disabled={saving} className={QUIET}>Cancel</button>
           </div>
           {formError && <p id="api-key-name-error" role="alert" className="text-sm text-red-400">{formError}</p>}

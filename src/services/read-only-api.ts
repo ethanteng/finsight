@@ -190,6 +190,8 @@ export async function getApiHistory(userId: string, range: DateRange, now = new 
   };
 }
 
+const TYPES_WITHOUT_DIRECTION = new Set(['transfer_in', 'transfer_out', 'adjustment']);
+
 /**
  * The amount with one meaning everywhere: positive came into the account,
  * negative left it.
@@ -198,8 +200,15 @@ export async function getApiHistory(userId: string, range: DateRange, now = new 
  * direction (for example, a merchandise refund or both legs of a card payment).
  * Plaid counts money leaving the account as positive, SnapTrade counts money
  * arriving. Older snapshots may only have the stored amount.
+ *
+ * A row whose provider sign was never stored takes its direction from its type.
+ * A transfer's type does not give one, because a card payment is typed
+ * `transfer_out` on both of its legs, so there the amount is unknown.
  */
-function signedAmount(transaction: any): number | null {
+function signedAmount(transaction: any, canonical: ReturnType<typeof toCanonicalTransaction>): number | null {
+  if (transaction?.source_sign_unknown === true) {
+    return canonical && !TYPES_WITHOUT_DIRECTION.has(canonical.type) ? canonical.cashFlowAmount : null;
+  }
   const raw = transaction?.source_amount ?? transaction?.sourceAmount ?? transaction?.amount;
   const amount = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
   if (typeof amount !== 'number' || !Number.isFinite(amount)) return null;
@@ -238,7 +247,7 @@ export async function getApiTransactions(userId: string, options: DateRange & { 
       date,
       description: text(transaction?.name),
       merchant: text(transaction?.merchant_name),
-      amount: signedAmount(transaction),
+      amount: signedAmount(transaction, canonical),
       currency: (text(transaction?.iso_currency_code) ?? text(transaction?.currency) ?? 'USD').toUpperCase(),
       // Null means Ask Linc could not classify it, and left it out of its totals.
       type: canonical?.type ?? null,

@@ -152,8 +152,10 @@ Newest first, across bank, card and investment accounts. `limit` is 1 to 500, de
 ```
 
 - `amount` is positive when money came into the account and negative when it left, on every kind of account.
-- The amount follows the stored provider sign independently of the transaction type. Legacy migrated
-  amounts may retain an older normalization.
+- The amount follows the stored provider sign independently of the transaction type. The exception is a
+  bank or card row last synced before August 14, 2026, when that sign was not stored. One can appear only
+  when every bank connection failed and the snapshot fell back to stored rows. Its direction comes from
+  its type, and the `amount` of a transfer or an unclassified row is `null`, because its direction is unknown.
 - To total spending, use `type`, not the sign: a transfer or a card payment moves money without being spending. The types are in [the financial truth contract](FINANCIAL_TRUTH_CONTRACT.md#2-transaction-semantics). `null` could not be classified.
 - The stored snapshot contains posted transactions only. `pending` is always `false`.
 - `status` and `oldestSourceAsOf` describe the snapshot's source observations, as in the summary.

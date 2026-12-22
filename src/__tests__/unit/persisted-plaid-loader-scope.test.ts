@@ -10,6 +10,7 @@ jest.mock('../../prisma-client', () => ({
 }));
 
 import { loadPersistedPlaidData } from '../../services/financial-source-persistence';
+import { TransactionNormalizationService } from '../../services/transaction-normalization-service';
 
 /**
  * Everything this loader returns is stamped `source: 'plaid'`, and the Account
@@ -88,5 +89,31 @@ describe('loadPersistedPlaidData provider scope', () => {
 
     const ids = (await load())!.data.accounts.map((a: any) => a.account_id);
     expect(ids).toEqual(['acct-public-storage-reit']);
+  });
+
+  // The migration that added `sourceAmount` filled it from an amount whose sign
+  // had already been adjusted, so on these rows it is not the provider's sign.
+  it('marks a transaction last synced before provider signs were stored, through normalization', async () => {
+    const transaction = (id: string, lastSynced: string | null, createdAt: string) => ({
+      plaidTransactionId: id, amount: -60, sourceAmount: -60, cashFlowAmount: -60, date: new Date('2026-07-05'),
+      name: 'Grocer', category: null, pending: false, currency: 'USD', aiCategory: 'expense',
+      lastSynced: lastSynced && new Date(lastSynced), createdAt: new Date(createdAt),
+    });
+    findManyAccount.mockResolvedValue([{
+      ...row('checking', 'Checking'), type: 'depository', subtype: 'checking',
+      transactions: [
+        transaction('old', '2026-08-11T11:27:19Z', '2026-07-06T00:00:00Z'),
+        transaction('old-never-synced', null, '2026-07-06T00:00:00Z'),
+        transaction('synced-since', '2026-08-15T11:00:00Z', '2026-07-06T00:00:00Z'),
+      ],
+    }]);
+
+    const { data } = (await loadPersistedPlaidData('user-1', { includeTransactions: true, includeInvestments: false }))!;
+    const normalized = data.transactions.map((item: any) =>
+      new TransactionNormalizationService().normalizeTransaction(item, 'depository', 'checking'));
+
+    expect(normalized.map((item: any) => [item.id, item.source_sign_unknown])).toEqual([
+      ['old', true], ['old-never-synced', true], ['synced-since', undefined],
+    ]);
   });
 });

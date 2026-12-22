@@ -336,6 +336,22 @@ describe('GET /api/v1/transactions', () => {
     ]);
   });
 
+  it('takes the direction from the type when the provider sign was never stored, and leaves transfers unknown', async () => {
+    const old = (id: string, date: string, amount: number, category: object, account_id = 'chk-1') =>
+      ({ transaction_id: id, account_id, date, name: id, amount, source_amount: amount, source_sign_unknown: true, ...category });
+    snapshot.transactions = [
+      old('bank-buy', '2026-07-05', -60, pfc('FOOD_AND_DRINK', 'FOOD_AND_DRINK_GROCERIES')),
+      old('pay', '2026-07-04', 900, pfc('INCOME', 'INCOME_WAGES')),
+      old('card-buy', '2026-07-03', 40, pfc('FOOD_AND_DRINK', 'FOOD_AND_DRINK_GROCERIES'), 'card-1'),
+      old('card-pay', '2026-07-02', -100, pfc('LOAN_PAYMENTS', 'LOAN_PAYMENTS_CREDIT_CARD_PAYMENT'), 'card-1'),
+      old('mystery', '2026-07-01', -5, {}),
+    ];
+    const response = await get('/api/v1/transactions');
+    expect(response.body.transactions.map((row: any) => [row.id, row.amount])).toEqual([
+      ['bank-buy', -60], ['pay', 900], ['card-buy', -40], ['card-pay', null], ['mystery', null],
+    ]);
+  });
+
   it('returns the newest first, up to the limit, and says when there are more', async () => {
     const input = ['2026-12-01', '2026-12-03', '2026-12-02', '2026-12-04'].map(date => ({
       transaction_id: `t-${date}`, account_id: 'chk-1', date, name: 'Grocer', amount: -5, source_amount: 5,

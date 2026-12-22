@@ -110,6 +110,20 @@ it('revokes only after confirming', async () => {
   expect(screen.getByRole('button', { name: 'Revoke Spreadsheet' })).toBeInTheDocument();
 });
 
+it('returns focus to the Revoke button when the user keeps the key, and leaves the open form alone', async () => {
+  rows = [row('a', 'Dashboard')];
+  render(<ApiKeys />);
+  const revoke = await screen.findByRole('button', { name: 'Revoke Dashboard' });
+  fireEvent.click(screen.getByRole('button', { name: 'Create Another Key' }));
+  revoke.focus();
+  fireEvent.click(revoke);
+  const keep = await screen.findByRole('button', { name: 'Keep Key' });
+  expect(screen.getByRole('button', { name: 'Create Key' })).toBeInTheDocument();
+  fireEvent.click(keep);
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Keep Key' })).not.toBeInTheDocument());
+  expect(revoke).toHaveFocus();
+});
+
 it('keeps a key it could not revoke in the list', async () => {
   rows = [row('a', 'Dashboard')];
   fail.DELETE = 'Could not revoke the key.';
